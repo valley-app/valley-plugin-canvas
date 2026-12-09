@@ -699,7 +699,8 @@ describe('exact Canvas mounted controls', () => {
       expect(canvasMountedSession(left, fixture.owner).get().viewport).toEqual({ x: 100, y: 250, zoom: 1 })
       await change(fixture, left, 'viewport-x', 5)
       fireEvent.click(within(root as HTMLElement).getByLabelText('Zoom to selection'))
-      expect(canvasMountedSession(left, fixture.owner).get().viewport).toEqual({ x: 100, y: 250, zoom: 1 })
+      // The button eases there; automation (above) lands at once.
+      await waitFor(() => expect(canvasMountedSession(left, fixture.owner).get().viewport).toEqual({ x: 100, y: 250, zoom: 1 }))
       expect(canvasMountedSession(right, fixture.owner).get().viewport).toEqual({ x: 0, y: 0, zoom: 1 })
       expect(fixture.mock.api.realm.writeFileGuarded).not.toHaveBeenCalled()
     } finally { fixture.close(); vi.restoreAllMocks() }

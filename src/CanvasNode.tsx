@@ -14,7 +14,7 @@ import {
   resolveContrast,
   sliceSubpath
 } from './canvasModel'
-import { RESIZE_HANDLES, type ResizeHandle } from './geometry'
+import { RESIZE_HANDLES, groupZIndex, type ResizeHandle } from './geometry'
 import { FileCardIcon, FileImageIcon, LinkCardIcon, TextAlignIcon } from './icons'
 import { uiText } from './localization'
 
@@ -88,6 +88,8 @@ export interface NodeViewProps {
   onStartEdit: (node: CanvasNode) => void
   onCommit: (node: CanvasNode, patch: Partial<CanvasNode>) => void
   onCancelEdit: () => void
+  /** Double-click on a resizer: a text card fits its height (top/bottom) or width (left/right) to its text. */
+  onResizerDoubleClick?: (node: CanvasNode, handle: ResizeHandle) => void
 }
 
 /**
@@ -127,7 +129,9 @@ export const NodeView = (props: NodeViewProps): ReturnType<typeof React.createEl
   const keepLoaded = node.type === 'link' || node.type === 'file' && ['image', 'audio', 'video'].includes(classifyFilePath(node.file))
   const showBody = editing || node.type === 'file' && !node.file || node.type === 'link' && !node.url || (props.previewEnabled || keepLoaded) && visible
   const accent = resolveColor(node.color)
-  const zIndex = (editing ? BAND_EDITING : selected ? BAND_SELECTED : 0) + index
+  // Groups stack by area below every card, larger behind smaller, whatever
+  // their place in the array or selection: a nested group stays reachable.
+  const zIndex = isGroup ? groupZIndex(node) : (editing ? BAND_EDITING : selected ? BAND_SELECTED : 0) + index
   const style: React.CSSProperties = {
     left: node.x,
     top: node.y,
@@ -194,6 +198,7 @@ export const NodeView = (props: NodeViewProps): ReturnType<typeof React.createEl
                 className="canvas-node-resizer"
                 data-resize={handle}
                 onPointerDown={(e) => props.onResizeStart(e, node, handle)}
+                onDoubleClick={(e) => { e.stopPropagation(); props.onResizerDoubleClick?.(node, handle) }}
               >
                 {side && (
                   <div
@@ -209,6 +214,42 @@ export const NodeView = (props: NodeViewProps): ReturnType<typeof React.createEl
       )}
     </div>
   )
+}
+
+/** Pixel size of a picture or video, as its file reports it. */
+export interface NaturalSize { width: number; height: number }
+
+/**
+ * Natural sizes of the media files at `paths`, loaded once each. Pictures and
+ * videos only (their metadata alone); anything that never loads stays absent.
+ */
+export function useNaturalSizes(paths: readonly string[]): ReadonlyMap<string, NaturalSize> {
+  const [sizes, setSizes] = React.useState<ReadonlyMap<string, NaturalSize>>(new Map())
+  const requested = React.useRef(new Set<string>())
+  const mounted = React.useRef(true)
+  React.useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  const key = paths.join('\n')
+  React.useEffect(() => {
+    for (const path of paths) {
+      if (requested.current.has(path)) continue
+      requested.current.add(path)
+      const done = (width: number, height: number): void => {
+        if (mounted.current && width > 0 && height > 0) setSizes((current) => new Map(current).set(path, { width, height }))
+      }
+      const kind = classifyFilePath(path)
+      if (kind === 'image' && typeof Image !== 'undefined') {
+        const image = new Image()
+        image.onload = () => done(image.naturalWidth, image.naturalHeight)
+        image.src = assetUrlForRelPath(path)
+      } else if (kind === 'video' && typeof document !== 'undefined') {
+        const video = document.createElement('video')
+        video.preload = 'metadata'
+        video.onloadedmetadata = () => done(video.videoWidth, video.videoHeight)
+        video.src = assetUrlForRelPath(path)
+      }
+    }
+  }, [key])
+  return sizes
 }
 
 function isMarkdownFile(node: FileNode): boolean {

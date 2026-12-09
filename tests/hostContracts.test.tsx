@@ -93,6 +93,21 @@ describe('package host contracts', () => {
       expect(new Set(commands.map((command) => command.id)).size).toBe(commands.length)
     } finally { dispose() }
   })
+  it('draws the board mechanics at their measured sizes', () => {
+    const dispose = injectStyles()
+    const css = document.querySelector('#canvas-plugin-styles')!.textContent!
+    dispose()
+    expect(css).toContain('.canvas-node-connection-point { position: absolute; width: calc(20px * var(--zm)); height: calc(20px * var(--zm));')
+    expect(css).toMatch(/\.canvas-edges:not\(\.is-connecting\) g:hover path\.canvas-display-path,\s*\.canvas-edges:not\(\.is-connecting\) g\.is-focused path\.canvas-display-path \{ stroke-width: calc\(5\.5px \* var\(--zm\)\); \}/)
+    expect(css).toContain('.canvas-snap-guides { position: absolute; inset: 0; z-index: 14; pointer-events: none; overflow: visible; opacity: .6; }')
+    expect(css).toContain('.canvas-snap-guide line { stroke: var(--accent-color); stroke-width: 1px; }')
+    const start = css.indexOf('\n.canvas-group-label {')
+    const label = css.slice(start, css.indexOf('}', start))
+    expect(label).toContain('padding: 4px 8px')
+    expect(label).toContain('font-size: 1.5em')
+    expect(label).toContain('line-height: 1;')
+  })
+
   it('owns and disposes its stylesheet in every theme', () => {
     for (const theme of ['dark', 'light']) {
       document.documentElement.dataset.theme = theme

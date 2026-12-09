@@ -16,8 +16,10 @@ import {
   chooseSide,
   edgePath,
   nodeRect,
+  rectsIntersect,
   sideAnchor,
-  type Point
+  type Point,
+  type Rect
 } from './geometry'
 
 // Padding around the node bounds so the SVG box comfortably contains bezier
@@ -41,6 +43,8 @@ export interface EdgeGeom {
   color: string | null
   fromArrow: boolean
   toArrow: boolean
+  /** World box holding the whole curve (its control polygon), for culling. */
+  box: Rect
 }
 
 /** Card and edge objects are replaced on every change, so geometry is reused until either end or the zoom moves. */
@@ -65,7 +69,9 @@ function computeEdgeGeometry(edge: CanvasEdge, a: CanvasNode, b: CanvasNode, zm:
   const toSide = validSide(edge.toSide) ?? chooseSide(rb, ra)
   const from = sideAnchor(ra, fromSide)
   const to = sideAnchor(rb, toSide)
-  const drawn = edgePath(from, fromSide, to, toSide, ARROW_LENGTH * zm)
+  const fromArrow = (validEnd(edge.fromEnd) ?? 'none') === 'arrow'
+  const toArrow = (validEnd(edge.toEnd) ?? 'arrow') === 'arrow'
+  const drawn = edgePath(from, fromSide, to, toSide, ARROW_LENGTH * zm, { from: fromArrow, to: toArrow })
   return {
     edge,
     path: drawn.path,
@@ -75,8 +81,9 @@ function computeEdgeGeometry(edge: CanvasEdge, a: CanvasNode, b: CanvasNode, zm:
     toSide,
     mid: drawn.mid,
     color: resolveColor(edge.color),
-    fromArrow: (validEnd(edge.fromEnd) ?? 'none') === 'arrow',
-    toArrow: (validEnd(edge.toEnd) ?? 'arrow') === 'arrow'
+    fromArrow,
+    toArrow,
+    box: drawn.box
   }
 }
 
@@ -84,12 +91,19 @@ export interface ConnectPreview {
   from: Point
   fromSide: EdgeSide
   to: Point
+  /** Set once the pointer is within reach of a card: the side the connection will land on. */
+  toSide?: EdgeSide
+  target?: string
 }
 
 export interface EdgeLayerProps {
   data: CanvasData
   nodesById: Map<string, CanvasNode>
   selectedEdge: string | null
+  /** Connections in a mixed selection, drawn as selected too. */
+  selectedEdges?: ReadonlySet<string>
+  /** World rect on screen: connections entirely outside it are not drawn (selected ones always are). */
+  visible?: Rect | null
   /** Id of the edge whose label is being edited inline, if any. */
   editingLabel: string | null
   /** The zoom multiplier: chrome inside the board keeps part of its screen size. */
@@ -118,9 +132,12 @@ export const EdgeLayer = (props: EdgeLayerProps): ReturnType<typeof React.create
   // its user space is identical to world space — a 0×0 SVG does not paint its
   // overflow in Chromium, so edges drawn at world coords were being culled.
   const bounds = React.useMemo(() => boundsOf(data.nodes), [data.nodes])
-  const geoms = React.useMemo(() => data.edges
+  const all = React.useMemo(() => data.edges
     .map((edge) => edgeGeometry(edge, nodesById, zm))
     .filter((g): g is EdgeGeom => g !== null), [data.edges, nodesById, zm])
+  const { visible, selectedEdges } = props
+  const isSelected = (id: string): boolean => selectedEdge === id || Boolean(selectedEdges?.has(id))
+  const geoms = visible ? all.filter((g) => isSelected(g.edge.id) || editingLabel === g.edge.id || rectsIntersect(visible, g.box)) : all
   if (!bounds) return <svg className="canvas-edges" />
   const minX = bounds.x - SVG_PAD
   const minY = bounds.y - SVG_PAD
@@ -136,11 +153,11 @@ export const EdgeLayer = (props: EdgeLayerProps): ReturnType<typeof React.create
         height={h}
         viewBox={`${minX} ${minY} ${w} ${h}`}
       >
-        {geoms.map((g) => <Edge key={g.edge.id} geom={g} focused={selectedEdge === g.edge.id} zm={zm} onPointerDown={props.onEdgePointerDown} />)}
+        {geoms.map((g) => <Edge key={g.edge.id} geom={g} focused={isSelected(g.edge.id)} zm={zm} onPointerDown={props.onEdgePointerDown} />)}
         {preview && (
           <path
             className="canvas-edge-preview"
-            d={bezierPath(preview.from, preview.fromSide, preview.to, opposite(preview.fromSide))}
+            d={bezierPath(preview.from, preview.fromSide, preview.to, preview.toSide ?? opposite(preview.fromSide))}
           />
         )}
       </svg>
@@ -153,7 +170,7 @@ export const EdgeLayer = (props: EdgeLayerProps): ReturnType<typeof React.create
           return (
             <div
               key={g.edge.id}
-              className={`canvas-path-label-wrapper${selectedEdge === g.edge.id ? ' is-focused' : ''}`}
+              className={`canvas-path-label-wrapper${isSelected(g.edge.id) ? ' is-focused' : ''}`}
               style={style}
             >
               {editing ? (

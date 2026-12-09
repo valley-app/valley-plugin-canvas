@@ -79,7 +79,7 @@ const CSS = `
   transition: fill .1s, stroke .1s;
 }
 .canvas-edges:not(.is-connecting) g:hover path.canvas-display-path,
-.canvas-edges g.is-focused path.canvas-display-path { stroke-width: calc(4px * var(--zm)); }
+.canvas-edges:not(.is-connecting) g.is-focused path.canvas-display-path { stroke-width: calc(5.5px * var(--zm)); }
 .canvas-edges g.is-focused path.canvas-display-path { stroke: var(--accent-color); }
 .canvas-edges g.is-focused polygon.canvas-path-end { fill: var(--accent-color); stroke: var(--accent-color); }
 .canvas-edge-preview { fill: none; stroke: var(--accent-color); stroke-width: calc(2px * var(--zm)); stroke-dasharray: 5 4; }
@@ -201,15 +201,15 @@ textarea.canvas-path-label { resize: none; outline: none; min-width: calc(4em * 
   transform-origin: bottom left;
   max-width: calc(100% / var(--zm));
   box-sizing: border-box;
-  padding: 3px 8px;
+  padding: 4px 8px;
   border: 0;
   border-radius: var(--radius-sm);
   background-color: color-mix(in srgb, var(--canvas-color) 12%, transparent);
   color: var(--text-color);
   font: inherit;
-  font-size: var(--normal-font-size);
+  font-size: 1.5em;
   font-weight: var(--font-semi-bold, 600);
-  line-height: 1.25;
+  line-height: 1;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -265,9 +265,12 @@ textarea.canvas-path-label { resize: none; outline: none; min-width: calc(4em * 
 .canvas-node-resizer[data-resize='nw'] { left: calc(-10px * var(--zm)); top: calc(-10px * var(--zm)); cursor: nwse-resize; }
 .canvas-node-resizer[data-resize='sw'] { left: calc(-10px * var(--zm)); bottom: calc(-10px * var(--zm)); cursor: nesw-resize; }
 /* The connection point for a side appears while that side is hovered. */
-.canvas-node-connection-point { position: absolute; width: calc(12px * var(--zm)); height: calc(12px * var(--zm)); cursor: crosshair; }
-.canvas-node-connection-point[data-side='top'], .canvas-node-connection-point[data-side='bottom'] { top: calc(4px * var(--zm)); left: calc(50% - 6px * var(--zm)); }
-.canvas-node-connection-point[data-side='left'], .canvas-node-connection-point[data-side='right'] { left: calc(4px * var(--zm)); top: calc(50% - 6px * var(--zm)); }
+.canvas-node-connection-point { position: absolute; width: calc(20px * var(--zm)); height: calc(20px * var(--zm)); cursor: crosshair; }
+/* A 20·zm circle filling its side's strip, centred on the card edge and pulled 1 px inside it. */
+.canvas-node-connection-point[data-side='top'] { top: 1px; left: calc(50% - 10px * var(--zm)); }
+.canvas-node-connection-point[data-side='bottom'] { top: -1px; left: calc(50% - 10px * var(--zm)); }
+.canvas-node-connection-point[data-side='left'] { left: 1px; top: calc(50% - 10px * var(--zm)); }
+.canvas-node-connection-point[data-side='right'] { left: -1px; top: calc(50% - 10px * var(--zm)); }
 .canvas-node-connection-point::after {
   content: '';
   display: block;
@@ -292,7 +295,9 @@ textarea.canvas-path-label { resize: none; outline: none; min-width: calc(4em * 
   background-color: color-mix(in srgb, var(--accent-color) 4%, transparent);
   z-index: 13;
 }
-.canvas-snap-guide { position: absolute; z-index: 14; pointer-events: none; background: var(--accent-color); opacity: .7; }
+.canvas-snap-guides { position: absolute; inset: 0; z-index: 14; pointer-events: none; overflow: visible; opacity: .6; }
+.canvas-snap-guide line { stroke: var(--accent-color); stroke-width: 1px; }
+.canvas-snap-guide circle { fill: var(--accent-color); }
 .canvas-drag-ghost {
   position: absolute;
   z-index: 22;

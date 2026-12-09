@@ -17,10 +17,11 @@ import {
   type FileNode,
   type GroupNode,
   type TextNode,
+  type EdgeSide,
   DEFAULT_FILE_HEIGHT,
   DEFAULT_FILE_WIDTH,
-  DEFAULT_LINK_HEIGHT,
-  DEFAULT_LINK_WIDTH,
+  DEFAULT_GROUP_HEIGHT,
+  DEFAULT_GROUP_WIDTH,
   DEFAULT_TEXT_HEIGHT,
   DEFAULT_TEXT_WIDTH,
   addNode,
@@ -31,7 +32,9 @@ import {
   duplicateNodes,
   edgeById,
   genId,
+  linkSize,
   nodeById,
+  normalizeCanvas,
   parseCanvas,
   removeEdges,
   removeNodes,
@@ -40,25 +43,43 @@ import {
   setEdgeColor,
   setEdgeEnds,
   setEdgeLabel,
+  setNodeRect,
   setNodesColor,
   updateNode
 } from './canvasModel'
 import {
   type Point,
   type Rect,
+  type ResizeHandle,
+  type Viewport,
+  type NudgeDirection,
   ZOOMED_OUT_LOG2,
   MIN_ZOOM,
   MAX_ZOOM,
   boundsOf,
+  distanceToRect,
+  dropGridPosition,
   fitView,
+  fromCenterView,
   gridSpacing,
+  nodeRect,
+  nudgeDelta,
+  oppositeSide,
+  panIntoView,
+  pointInRect,
+  rectFromPoints,
+  rectWithSideAt,
+  rectsIntersect,
   screenToWorld,
+  smallestFittingWidth,
+  toCenterView,
   worldToScreen,
   zoomAt,
   zoomBy,
-  zoomMultiplier
+  zoomMultiplier,
+  HIT_TOLERANCE_PX
 } from './geometry'
-import { NodeView } from './CanvasNode'
+import { NodeView, useNaturalSizes } from './CanvasNode'
 import { EdgeLayer, edgeGeometry } from './edges'
 import { uiText } from './localization'
 import {
@@ -71,7 +92,26 @@ import {
 
 /** One press of the zoom buttons, in log2 octaves. */
 const ZOOM_BUTTON_STEP = 0.5
-/** Room kept between a selection and the menu above it, in screen pixels. */
+/** Edits closer together than this fold into one undo step. */
+const HISTORY_COALESCE_MS = 250
+/** Cache namespace for the last viewport and read-only state of each board. */
+const VIEW_CACHE = 'canvas.view'
+/** At most this many cards mount per frame while the board scrolls new ones into view. */
+const MOUNTS_PER_FRAME = 10
+/** Linked files a connection dropped from a note offers, at most. */
+const LINKED_FILE_LIMIT = 20
+/** Height of an audio card, when its player does not report one. */
+const AUDIO_HEIGHT = 42
+/** Assumed height of a connection label, in world units, for the toolbar above it. */
+const EDGE_LABEL_HEIGHT = 20
+const ARROW_KEYS: Record<string, NudgeDirection> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' }
+interface SavedView { x: number; y: number; zoom: number; readOnly?: boolean }
+const isSavedView = (value: unknown): value is SavedView => {
+  const v = value as Partial<SavedView> | null
+  return Boolean(v) && [v!.x, v!.y, v!.zoom].every((n) => typeof n === 'number' && Number.isFinite(n)) && (v!.readOnly === undefined || typeof v!.readOnly === 'boolean')
+}
+const MIN_CARD = 50
+const basename = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
 const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform)
 type MenuItems = Parameters<CanvasOwner['api']['ui']['openMenu']>[0]
 
@@ -112,19 +152,19 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
   const snapshot = React.useSyncExternalStore(document.subscribe, document.get, document.get)
   const { data: model, error: saveError } = snapshot
   const rootRef = React.useRef<HTMLDivElement>(null)
-  const viewportState = useCanvasViewport(rootRef)
-  const { viewport, setViewport, setAxis, viewportRef, viewportSize, dimensions, worldAt } = viewportState
+  const smartZoomRef = React.useRef<(point: Point) => void>(() => {})
+  const viewportState = useCanvasViewport(rootRef, { onSmartZoom: (point) => smartZoomRef.current(point) })
+  const { viewport, setViewport, animateViewport, setAxis, viewportRef, viewportSize, dimensions, worldAt } = viewportState
   const [readOnly, setReadOnly] = React.useState(false)
   const [modal, publishModal] = React.useState<Modal | null>(null)
   const modalRef = React.useRef<Modal | null>(null)
   const setModal = React.useCallback((value: Modal | null): void => { modalRef.current = value; publishModal(value) }, [])
   const interactionActive = React.useRef<() => boolean>(() => false)
   const propertyControls = React.useMemo(() => new Set<symbol>(), [context])
-  const pointerRef = React.useRef<Point | null>(null)
 
   const modelRef = React.useRef(model)
   const selectionState = useCanvasSelection(modelRef)
-  const { selection, setSelection, selectionRef, selectedEdge, setSelectedEdge, selectedEdgeRef, editingId, setEditingId, editingRef, editingEdgeLabel, setEditingEdgeLabel, editingEdgeRef, replaceSelection, selectSingleNode, selectSingleEdge, clearSelection } = selectionState
+  const { selection, setSelection, selectionRef, selectedEdge, setSelectedEdge, selectedEdgeRef, editingId, setEditingId, editingRef, editingEdgeLabel, setEditingEdgeLabel, editingEdgeRef, extraEdges, extraEdgesRef, replaceSelection, selectSingleNode, selectSingleEdge, clearSelection, expandWithGroups } = selectionState
   const readOnlyRef = React.useRef(false)
   modelRef.current = model
   const locked = readOnly || snapshot.invalid
@@ -141,37 +181,80 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
   }, [document, isViewActive, mountedView?.mountId, mountedView?.generation])
   const flushSave = (next: CanvasData): Promise<void> => isViewActive() ? document.flush(next, true, mountedView) : Promise.resolve()
   const scheduleSave = (next: CanvasData): void => { if (isViewActive()) document.schedule(next, mountedView) }
+  const lastHistoryAt = React.useRef(0)
   const pushUndo = (label: string, prev: CanvasData, next: CanvasData): void => {
     if (!isViewActive() || document.get().busy) return
     const previous = structuredClone(prev)
     const following = structuredClone(next)
     if (serializeCanvas(previous) === serializeCanvas(following)) return
+    // Edits in quick succession (a burst of arrow-key nudges, say) are one step.
+    const now = Date.now()
+    const merge = now - lastHistoryAt.current < HISTORY_COALESCE_MS
+    lastHistoryAt.current = now
+    if (merge && document.extendHistory(previous, following)) return
     api.undo.push({ label, ...document.recordHistory(previous, following) })
   }
+  /** Every editor write is in written shape: rounded coordinates, canonical key order, both connection sides. */
   const apply = (next: CanvasData, label: string): void => {
     if (readOnlyRef.current || !isViewActive() || document.get().busy) return
     const prev = document.get().data
-    setModelBoth(next)
-    scheduleSave(next)
-    pushUndo(label, prev, next)
+    const written = normalizeCanvas(next)
+    setModelBoth(written)
+    scheduleSave(written)
+    pushUndo(label, prev, written)
   }
   React.useEffect(() => {
     context.mounted = true
     const detach = document.attach()
     return () => { context.mounted = false; detach() }
   }, [document, context])
-  const fitted = React.useMemo(() => ({ done: false }), [document])
+  // First view: the last viewport saved for this board, else fit everything.
+  // The saved view arrives asynchronously; it replaces the fit only while the
+  // user has not moved the board since.
+  const fitted = React.useMemo(() => ({ done: false, view: null as Viewport | null, saved: undefined as SavedView | null | undefined }), [document])
+  const restoreSaved = (): void => {
+    const saved = fitted.saved
+    const rect = viewportSize()
+    if (!saved || !fitted.done || !fitted.view || viewportRef.current !== fitted.view || !rect || !isViewActive()) return
+    fitted.view = fromCenterView(saved, rect.width, rect.height)
+    setViewport(fitted.view)
+    if (saved.readOnly !== undefined) setReadOnly(saved.readOnly)
+  }
+  React.useEffect(() => {
+    const cache = api.cache
+    if (typeof cache?.get !== 'function') { fitted.saved = null; return }
+    let active = true
+    void owner.run(() => cache.get(VIEW_CACHE, relPath)).then((value) => {
+      if (!active) return
+      fitted.saved = isSavedView(value) ? value : null
+      restoreSaved()
+    }).catch(() => { fitted.saved = null })
+    return () => { active = false }
+  }, [fitted, owner, relPath])
   React.useEffect(() => {
     if (!snapshot.ready || fitted.done || !context.mounted) return
     const rect = viewportSize()
     const bounds = boundsOf(snapshot.data.nodes)
     fitted.done = Boolean(rect && rect.width > 0 && rect.height > 0)
     if (bounds && rect && fitted.done) setViewport(fitView(bounds, rect.width, rect.height))
+    if (fitted.done) fitted.view = viewportRef.current
     const pending = pendingCanvasView(relPath, owner)
-    if (pending?.viewport) { setViewport(pending.viewport); fitted.done = true }
+    if (pending?.viewport) { setViewport(pending.viewport); fitted.done = true; fitted.view = null }
     if (pending?.nodeIds) setSelection(new Set(pending.nodeIds))
     if (pending?.edgeId !== undefined) setSelectedEdge(pending.edgeId)
+    restoreSaved()
   }, [snapshot, fitted, context, viewportSize, dimensions, setViewport, setSelection, setSelectedEdge, relPath, owner])
+  // Remember where the board was left (and whether it was read-only) for the next time it opens.
+  React.useEffect(() => {
+    const cache = api.cache
+    const rect = viewportSize()
+    if (!fitted.done || typeof cache?.set !== 'function' || !rect || rect.width <= 0) return
+    const timer = setTimeout(() => {
+      if (!owner.isActive()) return
+      void owner.run(() => cache.set(VIEW_CACHE, relPath, { ...toCenterView(viewport, rect.width, rect.height), readOnly })).catch(() => {})
+    }, 400)
+    return () => clearTimeout(timer)
+  }, [viewport, readOnly, fitted, owner, relPath])
 
   const controlsBlocked = (current: ReturnType<typeof document.get>): boolean => document.isFrozen() || current.busy || current.invalid || modelRef.current !== current.data || Boolean(editingRef.current || editingEdgeRef.current || modalRef.current || interactionActive.current() || propertyControls.size)
   const bridgeRef = React.useMemo<{ current: CanvasSession | null }>(() => ({ current: null }), [document])
@@ -269,11 +352,27 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
     return screenToWorld(viewportRef.current, (r?.width ?? 600) / 2, (r?.height ?? 400) / 2)
   }
 
+  /** Bring `bounds` (world) into view with a grid step of room, moving as little as possible (zooming out only when it cannot fit). */
+  const showBounds = (bounds: Rect): void => {
+    const rect = viewportSize()
+    if (!rect || rect.width <= 0 || rect.height <= 0) return
+    animateViewport((target) => panIntoView(target, bounds, rect.width, rect.height, gridSpacing(target.zoom)))
+  }
   const addAndSelect = (node: CanvasNode, label: string, edit = false): void => {
     apply(addNode(modelRef.current, node), label)
     replaceSelection(new Set([node.id]))
     setSelectedEdge(null)
-    if (edit) setEditingId(node.id)
+    if (edit) startEditing(node)
+    else showBounds(node)
+  }
+  /** Edit a card; zoomed far out, the board first zooms to the card, otherwise it pans just enough to show it. */
+  const startEditing = (node: CanvasNode): void => {
+    if (readOnlyRef.current) return
+    replaceSelection(new Set([node.id]))
+    setEditingId(node.id)
+    const rect = viewportSize()
+    if (rect && rect.width > 0 && Math.log2(viewportRef.current.zoom) < ZOOMED_OUT_LOG2 + 0.1) animateViewport(fitView(node, rect.width, rect.height))
+    else showBounds(node)
   }
   /** Cards are centred on `at` (a pointer or drop point), or on the viewport centre. */
   const addText = (at?: Point, text = '', size?: Rect): void => {
@@ -288,7 +387,8 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
   }
   const addLink = (at?: Point, url = '', size?: Rect): void => {
     const c = at ?? viewportCenterWorld()
-    const node = size ? createLinkNode(size.x, size.y, url, size.width, size.height) : createLinkNode(c.x - DEFAULT_LINK_WIDTH / 2, c.y - DEFAULT_LINK_HEIGHT / 2, url)
+    const link = linkSize(url)
+    const node = size ? createLinkNode(size.x, size.y, url, size.width, size.height) : createLinkNode(c.x - link.width / 2, c.y - link.height / 2, url)
     addAndSelect(node, uiText('auto.d0194874754e'), !url)
   }
   const addGroup = (rect: Rect): void => {
@@ -301,25 +401,169 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
   const addOfKind = (kind: CreateKind, at?: Point, size?: Rect): void => {
     if (kind === 'text') addText(at, '', size)
     else if (kind === 'link') addLink(at, '', size)
-    else if (kind === 'group') { const c = at ?? viewportCenterWorld(); addGroup(size ?? { x: c.x - 200, y: c.y - 200, width: 400, height: 400 }) }
+    else if (kind === 'group') { const c = at ?? viewportCenterWorld(); addGroup(size ?? { x: c.x - DEFAULT_GROUP_WIDTH / 2, y: c.y - DEFAULT_GROUP_HEIGHT / 2, width: DEFAULT_GROUP_WIDTH, height: DEFAULT_GROUP_HEIGHT }) }
     else pickFile(kind, (path) => addFile(path, at, size))
   }
 
-  /** The kinds offered for a Mod-drawn rectangle, or a right-click on the board. */
-  const creationItems = (at: Point, size?: Rect): MenuItems => [
-    { id: 'card', label: uiText('auto.91edf1fe47ea'), icon: <StickyNoteIcon />, enabled: !locked, onSelect: () => addText(at, '', size) },
-    { id: 'note', label: uiText('auto.f4ee7eb1d857'), icon: <FileTextIcon />, enabled: !locked, onSelect: () => pickFile('note', (path) => addFile(path, at, size)) },
-    { id: 'media', label: uiText('auto.ddc84cc1637c'), icon: <FileImageIcon />, enabled: !locked, onSelect: () => pickFile('media', (path) => addFile(path, at, size)) },
-    { id: 'web', label: uiText('auto.9b2b448d5f52'), icon: <GlobeIcon />, enabled: !locked, onSelect: () => addLink(at, '', size) },
-    { id: 'group', label: uiText('auto.5a0b1c170fd5'), icon: <GroupIcon />, enabled: !locked, onSelect: () => addGroup(size ?? { x: at.x - 175, y: at.y - 125, width: 350, height: 250 }) }
-  ]
+  /**
+   * The kinds offered for a Mod-drawn rectangle (filling it), or a right-click
+   * on the board: there the pointer is the new card's top-left corner and the
+   * card has its kind's default size.
+   */
+  const creationItems = (corner: Point, size?: Rect): MenuItems => {
+    const sized = (width: number, height: number): Rect => size ?? { x: corner.x, y: corner.y, width, height }
+    return [
+      { id: 'card', label: uiText('auto.91edf1fe47ea'), icon: <StickyNoteIcon />, enabled: !locked, onSelect: () => addText(undefined, '', sized(DEFAULT_TEXT_WIDTH, DEFAULT_TEXT_HEIGHT)) },
+      { id: 'note', label: uiText('auto.f4ee7eb1d857'), icon: <FileTextIcon />, enabled: !locked, onSelect: () => pickFile('note', (path) => addFile(path, undefined, sized(DEFAULT_FILE_WIDTH, DEFAULT_FILE_HEIGHT))) },
+      { id: 'media', label: uiText('auto.ddc84cc1637c'), icon: <FileImageIcon />, enabled: !locked, onSelect: () => pickFile('media', (path) => addFile(path, undefined, sized(DEFAULT_FILE_WIDTH, DEFAULT_FILE_HEIGHT))) },
+      { id: 'web', label: uiText('auto.9b2b448d5f52'), icon: <GlobeIcon />, enabled: !locked, onSelect: () => { const link = linkSize(''); addLink(undefined, '', sized(link.width, link.height)) } },
+      { id: 'group', label: uiText('auto.5a0b1c170fd5'), icon: <GroupIcon />, enabled: !locked, onSelect: () => addGroup(sized(DEFAULT_GROUP_WIDTH, DEFAULT_GROUP_HEIGHT)) }
+    ]
+  }
 
   const onCreateRect = (rect: Rect, client: Point): void => {
     if (!isViewActive()) return
-    void api.ui.openMenu(creationItems({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }, rect), client)
+    void api.ui.openMenu(creationItems({ x: rect.x, y: rect.y }, rect), client)
   }
 
-  const gestures = useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport: viewportState, selection: selectionState, setModelBoth, apply, pushUndo, scheduleSave, addOfKind, onCreateRect })
+  /** Files a note links to (wiki links and Markdown links), resolved in the realm, at most {@link LINKED_FILE_LIMIT}. */
+  const linkedFiles = async (path: string): Promise<string[]> => {
+    if (!/\.(md|markdown)$/i.test(path)) return []
+    const file = await owner.run(() => api.realm.readFileBaseline(path)).catch(() => null)
+    if (!file) return []
+    const targets: string[] = []
+    for (const match of file.content.matchAll(/!?\[\[([^\]|#^]+)(?:[#^][^\]|]*)?(?:\|[^\]]*)?\]\]|\[[^\]]*\]\(([^)\s]+)\)/g)) {
+      const raw = (match[1] ?? decodeURIComponent(match[2] ?? '')).trim()
+      if (!raw || /^[a-z][a-z0-9+.-]*:/i.test(raw) || targets.includes(raw)) continue
+      targets.push(raw)
+    }
+    const folder = path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) : ''
+    const found: string[] = []
+    for (const target of targets) {
+      if (found.length >= LINKED_FILE_LIMIT) break
+      const name = target.replace(/^\.\//, '')
+      const candidates = /\.[a-z0-9]+$/i.test(name) ? [name, folder + name] : [`${name}.md`, `${folder}${name}.md`]
+      let resolved: string | null = null
+      for (const candidate of candidates) {
+        if (await owner.run(() => api.realm.fileInfo(candidate)).catch(() => null)) { resolved = candidate; break }
+      }
+      if (!resolved && !name.includes('/')) {
+        const wanted = /\.[a-z0-9]+$/i.test(name) ? name.toLowerCase() : `${name.toLowerCase()}.md`
+        const results = await owner.run(() => api.resources.search({ query: name, kinds: ['realm-file'], limit: 10 })).catch(() => [])
+        resolved = results.map((result) => result.value).find((value) => basename(value).toLowerCase() === wanted) ?? null
+      }
+      if (resolved && resolved !== path && !found.includes(resolved)) found.push(resolved)
+    }
+    return found
+  }
+
+  /** A new connection dropped on empty board: offer a card, a note or one of the source note's links, placed facing back at the source. */
+  const onConnectDrop = (from: { node: string; side: EdgeSide }, world: Point, client: Point, done: () => void): void => {
+    const source = nodeById(modelRef.current, from.node)
+    if (!source || readOnlyRef.current || !isViewActive()) { done(); return }
+    const toSide = oppositeSide(from.side)
+    const connect = (node: CanvasNode, edit: boolean): void => {
+      const data = addNode(modelRef.current, node)
+      apply({ ...data, edges: [...data.edges, { id: genId(), fromNode: from.node, fromSide: from.side, toNode: node.id, toSide }] }, uiText('auto.0d93b235dd84'))
+      replaceSelection(new Set([node.id]))
+      setSelectedEdge(null)
+      if (edit) startEditing(node)
+      else showBounds(node)
+    }
+    const fileCard = (path: string): void => {
+      const r = rectWithSideAt(world, toSide, { width: DEFAULT_FILE_WIDTH, height: DEFAULT_FILE_HEIGHT })
+      connect(createFileNode(r.x, r.y, path, r.width, r.height), false)
+    }
+    void (async () => {
+      const links = source.type === 'file' ? await linkedFiles(source.file) : []
+      if (!isViewActive()) { done(); return }
+      const items: MenuItems = [
+        { id: 'card', label: uiText('auto.91edf1fe47ea'), icon: <StickyNoteIcon />, onSelect: () => {
+          const r = rectWithSideAt(world, toSide, { width: DEFAULT_TEXT_WIDTH, height: DEFAULT_TEXT_HEIGHT })
+          connect(createTextNode(r.x, r.y, '', r.width, r.height), true)
+        } },
+        { id: 'note', label: uiText('auto.f4ee7eb1d857'), icon: <FileTextIcon />, onSelect: () => pickFile('note', fileCard) },
+        ...(links.length ? [{ type: 'separator' as const }, ...links.map((path) => ({ id: `link:${path}`, label: displayName(path), icon: <FileTextIcon />, onSelect: () => fileCard(path) }))] : [])
+      ]
+      await api.ui.openMenu(items, client)
+      setTimeout(done, 50)
+    })().catch(() => done())
+  }
+  const displayName = (path: string): string => basename(path).replace(/\.(md|markdown)$/i, '')
+
+  /** Natural media sizes keep pictures, videos and "ratio" group backgrounds in shape. */
+  const mediaPaths = React.useMemo(() => [...new Set(model.nodes.flatMap((node) => {
+    if (node.type === 'file' && ['image', 'video'].includes(classifyFilePath(node.file))) return [node.file]
+    if (node.type === 'group' && node.background && node.backgroundStyle === 'ratio') return [node.background]
+    return []
+  }))], [model.nodes])
+  const naturalSizes = useNaturalSizes(mediaPaths)
+  const aspectRatioOf = (node: CanvasNode): number | null => {
+    const path = node.type === 'file' ? node.file : node.type === 'group' && node.backgroundStyle === 'ratio' ? node.background : undefined
+    const size = path ? naturalSizes.get(path) : undefined
+    return size ? size.width / size.height : null
+  }
+  // A media card takes its file's shape once that is known (an audio card its
+  // player's height), without an undo step: it is the card settling, not an edit.
+  const settled = React.useMemo(() => new Set<string>(), [document])
+  React.useEffect(() => {
+    if (readOnlyRef.current || !isViewActive() || interactionActive.current()) return
+    let data = modelRef.current
+    for (const node of data.nodes) {
+      const key = `${node.id}:${node.type === 'file' ? node.file : node.type === 'group' ? `${node.background}:${node.backgroundStyle}` : ''}`
+      if (settled.has(key)) continue
+      let height: number | null = null
+      if (node.type === 'file' && classifyFilePath(node.file) === 'audio') {
+        const player = rootRef.current?.querySelector(`[data-node-id="${CSS.escape(node.id)}"] audio`) as HTMLElement | null
+        height = player?.clientHeight || AUDIO_HEIGHT
+      } else {
+        const ratio = aspectRatioOf(node)
+        if (ratio) height = Math.round(node.width / ratio)
+      }
+      if (height === null) continue
+      settled.add(key)
+      if (Math.abs(height - node.height) > 1) data = setNodeRect(data, node.id, { x: node.x, y: node.y, width: node.width, height })
+    }
+    if (data === modelRef.current) return
+    setModelBoth(data)
+    scheduleSave(data)
+  }, [naturalSizes, model.nodes, readOnly])
+
+  /** Double-click on a text card's resizer: top/bottom fit the height to the text, left/right the narrowest width that wraps no more. */
+  const fitTextToContent = (node: CanvasNode, handle: ResizeHandle): void => {
+    if (readOnlyRef.current || node.type !== 'text') return
+    const element = rootRef.current?.querySelector(`[data-node-id="${CSS.escape(node.id)}"]`) as HTMLElement | null
+    const content = element?.querySelector('.canvas-node-content') as HTMLElement | null
+    if (!element || !content) return
+    const original = { width: element.style.width, height: element.style.height }
+    let rect: Rect = nodeRect(node)
+    try {
+      if (handle === 'n' || handle === 's') {
+        let height = MIN_CARD
+        for (let i = 0; i < 10; i++) {
+          element.style.height = `${height}px`
+          const overflow = content.scrollHeight - content.clientHeight
+          if (overflow <= 0) break
+          height += overflow
+        }
+        rect = { ...rect, height: Math.max(MIN_CARD, height), y: handle === 'n' ? node.y + node.height - Math.max(MIN_CARD, height) : node.y }
+      } else if (handle === 'e' || handle === 'w') {
+        const wraps = content.scrollHeight
+        const width = smallestFittingWidth(MIN_CARD, node.width, (candidate) => {
+          element.style.width = `${candidate}px`
+          return content.scrollHeight <= wraps
+        })
+        rect = { ...rect, width, x: handle === 'w' ? node.x + node.width - width : node.x }
+      } else return
+    } finally {
+      element.style.width = original.width
+      element.style.height = original.height
+    }
+    if (rect.width === node.width && rect.height === node.height) return
+    apply(setNodeRect(modelRef.current, node.id, rect), uiText('auto.fd41e3156204'))
+  }
+
+  const gestures = useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport: viewportState, selection: selectionState, setModelBoth, apply, pushUndo, scheduleSave, addOfKind, onCreateRect, onConnectDrop, onContextMenuAt: (target, client) => openContextMenu(target, client), aspectRatioOf })
   const { marquee, preview, ghost, snapGuides, draggingIds, panning, onRootPointerDown, onRootPointerMove, onRootPointerUp, onNodePointerDown, onResizeStart, onConnectStart, onCreateStart, onEdgePointerDown, onSelectionPointerDown, cancelInteraction } = gestures
   interactionActive.current = gestures.isInteracting
   const Node = memoized(NodeView)
@@ -328,9 +572,10 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
     onNodePointerDown: useStableCallback(onNodePointerDown),
     onResizeStart: useStableCallback(onResizeStart),
     onConnectStart: useStableCallback(onConnectStart),
-    onStartEdit: useStableCallback((n: CanvasNode) => { if (!readOnlyRef.current) { replaceSelection(new Set([n.id])); setEditingId(n.id) } }),
+    onStartEdit: useStableCallback((n: CanvasNode) => startEditing(n)),
     onCommit: useStableCallback((node: CanvasNode, patch: Partial<CanvasNode>) => commitNode(node, patch)),
-    onCancelEdit: useStableCallback(() => setEditingId(null))
+    onCancelEdit: useStableCallback(() => setEditingId(null)),
+    onResizerDoubleClick: useStableCallback((node: CanvasNode, handle: ResizeHandle) => fitTextToContent(node, handle))
   }
   const edgeHandlers = {
     onEdgePointerDown: useStableCallback(onEdgePointerDown),
@@ -365,12 +610,15 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
   const doUndo = (): void => runHistory('undo')
   const doRedo = (): void => runHistory('redo')
 
+  /** The selected cards, the connections between them and their centre: what a copy puts on the clipboard. */
   const selectionFragment = (): CanvasData | null => {
     const ids = selectionRef.current
     if (!ids.size) return null
     const nodes = modelRef.current.nodes.filter((node) => ids.has(node.id))
     const edges = modelRef.current.edges.filter((edge) => ids.has(edge.fromNode) && ids.has(edge.toNode))
-    return { nodes, edges }
+    const box = boundsOf(nodes)
+    if (!box) return null
+    return { nodes, edges, extra: { center: { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) } } }
   }
   const copySelection = async (cut: boolean): Promise<void> => {
     if (mountedView) { await runNativeAction(cut ? 'clipboard-cut' : 'clipboard-copy').catch(() => {}); return }
@@ -406,21 +654,20 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
     if (/^https?:\/\/\S+$/i.test(text)) addLink(at, text)
     else addText(at, text)
   }
-  const pastePoint = (): Point => {
-    const pointer = pointerRef.current
-    const size = viewportSize()
-    return pointer && size && pointer.x >= 0 && pointer.y >= 0 && pointer.x <= size.width && pointer.y <= size.height ? screenToWorld(viewportRef.current, pointer.x, pointer.y) : viewportCenterWorld()
-  }
+  /** Pasted cards land centred in the view. */
+  const pastePoint = (): Point => viewportCenterWorld()
 
   // ── Selection actions ────────────────────────────────────────────────────────
+  /** Connections selected: the sole one, or those picked into a mixed selection. */
+  const selectedEdgeIds = (): Set<string> => new Set([...(selectedEdgeRef.current ? [selectedEdgeRef.current] : []), ...extraEdgesRef.current])
   const deleteSelection = (): void => {
-    if (selectedEdgeRef.current) {
-      apply(removeEdges(modelRef.current, new Set([selectedEdgeRef.current])), uiText('auto.f6fdbe48dc54'))
-      setSelectedEdge(null)
-      return
-    }
-    if (selectionRef.current.size === 0) return
-    apply(removeNodes(modelRef.current, selectionRef.current), uiText('auto.f6fdbe48dc54'))
+    const edges = selectedEdgeIds()
+    if (!edges.size && selectionRef.current.size === 0) return
+    let data = modelRef.current
+    if (edges.size) data = removeEdges(data, edges)
+    if (selectionRef.current.size) data = removeNodes(data, selectionRef.current)
+    apply(data, uiText('auto.f6fdbe48dc54'))
+    setSelectedEdge(null)
     replaceSelection(new Set())
   }
   const duplicateSelection = (): void => {
@@ -435,13 +682,41 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
     apply(reorderNodes(modelRef.current, selectionRef.current, to), to === 'front' ? uiText('auto.1f65ed95fba6') : uiText('auto.e259d4e19e69'))
   }
   const applyColor = (color: CanvasColor | undefined): void => {
-    if (selectedEdgeRef.current) apply(setEdgeColor(modelRef.current, selectedEdgeRef.current, color), uiText('auto.1d0c8304baed'))
-    else if (selectionRef.current.size) apply(setNodesColor(modelRef.current, selectionRef.current, color), uiText('auto.1d0c8304baed'))
+    const edges = selectedEdgeIds()
+    if (!edges.size && !selectionRef.current.size) return
+    let data = modelRef.current
+    for (const id of edges) data = setEdgeColor(data, id, color)
+    if (selectionRef.current.size) data = setNodesColor(data, selectionRef.current, color)
+    apply(data, uiText('auto.1d0c8304baed'))
   }
-  const fitTo = (nodes: readonly CanvasNode[]): void => {
+  /** Fit `nodes` with a 10% margin: eased for the user's own buttons and keys, instant for automation. */
+  const fitTo = (nodes: readonly CanvasNode[], animate = false): void => {
     const bounds = boundsOf(nodes)
     const rect = viewportSize()
-    if (bounds && rect) setViewport(fitView(bounds, rect.width, rect.height))
+    if (!bounds || !rect || rect.width <= 0 || rect.height <= 0) return
+    const next = fitView(bounds, rect.width, rect.height)
+    if (animate) animateViewport(next)
+    else setViewport(next)
+  }
+  /** The zoom buttons: a half-octave step about the pane centre, eased. */
+  const zoomStep = (direction: 1 | -1): void => {
+    const rect = viewportSize()
+    const x = (rect?.width ?? 0) / 2, y = (rect?.height ?? 0) / 2
+    animateViewport((target) => zoomBy(target, x, y, direction * ZOOM_BUTTON_STEP))
+  }
+  const resetZoom = (): void => {
+    const rect = viewportSize()
+    const x = (rect?.width ?? 0) / 2, y = (rect?.height ?? 0) / 2
+    animateViewport((target) => zoomAt(target, x, y, 1 / target.zoom))
+  }
+  /** macOS smart zoom (two-finger double tap): the selection under the pointer, else the smallest card there, else the whole board. */
+  smartZoomRef.current = (point: Point): void => {
+    const world = screenToWorld(viewportRef.current, point.x, point.y)
+    const selected = boundsOf(modelRef.current.nodes.filter((node) => selectionRef.current.has(node.id)))
+    if (selected && pointInRect(world.x, world.y, selected)) { zoomToSelection(true); return }
+    const tolerance = HIT_TOLERANCE_PX / viewportRef.current.zoom
+    const under = modelRef.current.nodes.filter((node) => distanceToRect(world, node) <= tolerance).sort((a, b) => a.width * a.height - b.width * b.height)[0]
+    fitTo(under ? [under] : modelRef.current.nodes, true)
   }
   const validateViewControl = (id: string, value?: string | number | boolean): void => {
     if (id === 'select-node' || id === 'select-edge') {
@@ -479,10 +754,11 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
     if (id === 'zoom-in' || id === 'zoom-out') { setViewport(v => zoomBy(v, x, y, id === 'zoom-in' ? ZOOM_BUTTON_STEP : -ZOOM_BUTTON_STEP)); return }
     throw new Error('Unsupported Canvas view control.')
   }
-  const zoomToSelection = (): void => {
+  const zoomToSelection = (animate = false): void => {
     const edge = selectedEdgeRef.current ? edgeById(modelRef.current, selectedEdgeRef.current) : undefined
-    fitTo(edge ? modelRef.current.nodes.filter((node) => node.id === edge.fromNode || node.id === edge.toNode) : modelRef.current.nodes.filter((node) => selectionRef.current.has(node.id)))
+    fitTo(edge ? modelRef.current.nodes.filter((node) => node.id === edge.fromNode || node.id === edge.toNode) : modelRef.current.nodes.filter((node) => selectionRef.current.has(node.id)), animate)
   }
+  const zoomToSelectionEased = (): void => zoomToSelection(true)
   const nativeSelectionAction = (action: string): void => {
     if (readOnlyRef.current) return
     try {
@@ -639,7 +915,7 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
       { id: 'front', label: uiText('auto.1f65ed95fba6'), icon: <BringToFrontIcon />, enabled: !locked, onSelect: () => restack('front') },
       { id: 'back', label: uiText('auto.e259d4e19e69'), icon: <SendToBackIcon />, enabled: !locked, onSelect: () => restack('back') },
       { id: 'duplicate', label: uiText('auto.972d57379db3'), icon: <DuplicateIcon />, enabled: !locked, onSelect: duplicateSelection },
-      { id: 'zoom', label: uiText('canvas.menu.zoomToSelection'), icon: <ZoomToSelectionIcon />, onSelect: zoomToSelection },
+      { id: 'zoom', label: uiText('canvas.menu.zoomToSelection'), icon: <ZoomToSelectionIcon />, onSelect: zoomToSelectionEased },
       { type: 'separator' },
       { id: 'remove', label: uiText('canvas.menu.remove'), icon: <TrashIcon />, danger: true, enabled: !locked, onSelect: deleteSelection }
     )
@@ -647,6 +923,23 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
   }
 
   // ── Keyboard ─────────────────────────────────────────────────────────────────
+  /**
+   * Arrow keys move the selection one grid step (five with Shift). With grid
+   * snapping on, a selection off the grid first steps onto the nearest line in
+   * that direction.
+   */
+  const nudgeSelection = (direction: NudgeDirection, big: boolean): void => {
+    const ids = expandWithGroups(selectionRef.current)
+    const nodes = modelRef.current.nodes.filter((node) => ids.has(node.id))
+    const bounds = boundsOf(nodes)
+    if (!bounds) return
+    const snap = Boolean((api.settings.get() as { snapToGrid?: unknown }).snapToGrid)
+    const delta = nudgeDelta(bounds, direction, gridSpacing(viewportRef.current.zoom), big, snap)
+    if (!delta.x && !delta.y) return
+    const data = modelRef.current
+    apply({ ...data, nodes: data.nodes.map((node) => ids.has(node.id) ? { ...node, x: node.x + delta.x, y: node.y + delta.y } : node) }, uiText('auto.7a727a73ce56'))
+  }
+
   const onKeyDown = (e: React.KeyboardEvent): void => {
     if (editingRef.current) {
       if (e.key === 'Escape') setEditingId(null)
@@ -661,8 +954,12 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
       deleteSelection()
     } else if (e.shiftKey && (e.code === 'Digit1' || e.code === 'Digit2')) {
       e.preventDefault()
-      if (e.code === 'Digit1') fitTo(modelRef.current.nodes)
-      else zoomToSelection()
+      if (e.code === 'Digit1') fitTo(modelRef.current.nodes, true)
+      else zoomToSelection(true)
+    } else if (ARROW_KEYS[e.key] && !mod && !e.altKey) {
+      if (readOnlyRef.current || !selectionRef.current.size) return
+      e.preventDefault()
+      nudgeSelection(ARROW_KEYS[e.key], e.shiftKey)
     } else if (e.key === 'Escape') {
       cancelInteraction()
       clearSelection()
@@ -692,7 +989,16 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
     const world = worldAt(e)
     const paths = e.dataTransfer.getData('application/x-valley-path').split('\n').map((path) => path.trim()).filter(Boolean)
     if (paths.length) {
-      paths.forEach((path, index) => addFile(path, { x: world.x + index * 40, y: world.y + index * 40 }))
+      // Several files: sorted by name, ten to a row, the first centred on the drop point.
+      const sorted = [...new Set(paths)].sort((a, b) => basename(a).localeCompare(basename(b)) || a.localeCompare(b))
+      const origin = { x: world.x - DEFAULT_FILE_WIDTH / 2, y: world.y - DEFAULT_FILE_HEIGHT / 2 }
+      const nodes = sorted.map((path, index) => { const p = dropGridPosition(index, origin); return createFileNode(p.x, p.y, path) })
+      const data = modelRef.current
+      apply({ ...data, nodes: [...data.nodes, ...nodes] }, uiText('auto.44cc5b642313'))
+      replaceSelection(new Set(nodes.map((node) => node.id)))
+      setSelectedEdge(null)
+      const box = boundsOf(nodes)
+      if (box) showBounds(box)
       return
     }
     const text = (e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain')).trim()
@@ -702,10 +1008,14 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
   // ── Context menu ─────────────────────────────────────────────────────────────
   const onContextMenu = (e: React.MouseEvent): void => {
     e.preventDefault()
+    if (!isViewActive() || gestures.deferContextMenu()) return
+    openContextMenu(e.target as Element, { x: e.clientX, y: e.clientY })
+  }
+  /** The menu for a card under `target`, or the board's own at `at` (client coordinates). */
+  const openContextMenu = (target: Element | null, at: Point): void => {
     if (!isViewActive()) return
-    const nodeId = (e.target as HTMLElement).closest('[data-node-id]')?.getAttribute('data-node-id') ?? null
-    const world = worldAt(e)
-    const at = { x: e.clientX, y: e.clientY }
+    const nodeId = target?.closest?.('[data-node-id]')?.getAttribute('data-node-id') ?? null
+    const world = worldAt({ clientX: at.x, clientY: at.y })
     if (nodeId) {
       if (!selectionRef.current.has(nodeId)) selectSingleNode(nodeId)
       const node = nodeById(modelRef.current, nodeId)
@@ -717,7 +1027,7 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
       { type: 'separator' },
       { id: 'undo', label: uiText('auto.39fc72124884'), icon: <UndoIcon />, onSelect: doUndo },
       { id: 'redo', label: uiText('canvas.control.redo'), icon: <RedoIcon />, onSelect: doRedo },
-      { id: 'paste', label: uiText('auto.db2483000d15'), icon: <ClipboardIcon />, enabled: !locked, onSelect: () => pasteAt(world) },
+      { id: 'paste', label: uiText('auto.db2483000d15'), icon: <ClipboardIcon />, enabled: !locked, onSelect: () => pasteAt(pastePoint()) },
       { type: 'separator' },
       { id: 'read-only', label: uiText('auto.9b19a5a212de'), type: 'checkbox', checked: readOnly, onSelect: () => applyViewControl('locked', !readOnly) }
     ], at)
@@ -732,8 +1042,9 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
     if (selectedEdgeObj) {
       const geom = edgeGeometry(selectedEdgeObj, nodesById, zm)
       if (!geom) return null
-      const p = worldToScreen(viewport, geom.mid.x, geom.mid.y)
-      return { x: p.x, y: p.y - 20 - (selectedEdgeObj.label ? 16 * zm * viewport.zoom : 0) }
+      // Above the label (or where a label would sit): 20 screen px over the middle less half a label height.
+      const p = worldToScreen(viewport, geom.mid.x, geom.mid.y - 20 / viewport.zoom - EDGE_LABEL_HEIGHT / 2)
+      return { x: p.x, y: p.y }
     }
     const bounds = boundsOf(selectedNodes)
     if (!bounds) return null
@@ -747,8 +1058,47 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
     const bounds = boundsOf(selectedNodes)!
     const a = worldToScreen(viewport, bounds.x, bounds.y)
     const b = worldToScreen(viewport, bounds.x + bounds.width, bounds.y + bounds.height)
-    return { x: a.x - 8, y: a.y - 8, width: b.x - a.x + 16, height: b.y - a.y + 16 }
+    return { x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y }
   }, [selectedNodes, viewport])
+
+  // ── Virtualization ──────────────────────────────────────────────────────────
+  // Only cards on screen are in the DOM (plus the selected, edited and dragged
+  // ones), and at most MOUNTS_PER_FRAME new ones mount per frame so a fast pan
+  // never stalls. Connections off screen are not drawn. While the pane has no
+  // size yet, everything renders.
+  const visibleWorld = React.useMemo((): Rect | null => {
+    const size = viewportSize()
+    if (!size || size.width <= 0 || size.height <= 0) return null
+    return rectFromPoints(screenToWorld(viewport, 0, 0), screenToWorld(viewport, size.width, size.height))
+  }, [viewport, dimensions, viewportSize])
+  const wantedIds = React.useMemo((): string[] | null => visibleWorld
+    ? model.nodes.filter((node) => rectsIntersect(visibleWorld, node) || selection.has(node.id) || editingId === node.id || draggingIds.has(node.id)).map((node) => node.id)
+    : null, [visibleWorld, model.nodes, selection, editingId, draggingIds])
+  const [mountedIds, setMountedIds] = React.useState<ReadonlySet<string>>(new Set())
+  const [mountFrame, setMountFrame] = React.useState(0)
+  const mountBudget = React.useRef({ frame: -1 })
+  React.useLayoutEffect(() => {
+    if (!wantedIds) return
+    const wanted = new Set(wantedIds)
+    const next = new Set([...mountedIds].filter((id) => wanted.has(id)))
+    const budget = mountBudget.current.frame === mountFrame ? 0 : MOUNTS_PER_FRAME
+    let added = 0
+    let pending = false
+    for (const id of wantedIds) {
+      if (next.has(id)) continue
+      const required = selectionRef.current.has(id) || editingRef.current === id || draggingIds.has(id)
+      if (required || added < budget) { next.add(id); if (!required) added++ }
+      else pending = true
+    }
+    if (added) mountBudget.current.frame = mountFrame
+    if (next.size !== mountedIds.size || [...next].some((id) => !mountedIds.has(id))) setMountedIds(next)
+    if (!pending) return
+    const win = rootRef.current?.ownerDocument.defaultView
+    if (win?.requestAnimationFrame) { const frame = win.requestAnimationFrame(() => setMountFrame((n) => n + 1)); return () => win.cancelAnimationFrame(frame) }
+    const timer = setTimeout(() => setMountFrame((n) => n + 1), 16)
+    return () => clearTimeout(timer)
+  })
+  const rendered = wantedIds ? mountedIds : null
 
   const rootClass =
     'canvas-root' +
@@ -776,7 +1126,7 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
       onInputCapture={guardDraftInput}
       onChangeCapture={guardDraftInput}
       onPointerDown={onRootPointerDown}
-      onPointerMove={(e) => { const r = rootRef.current?.getBoundingClientRect(); if (r) pointerRef.current = { x: e.clientX - r.left, y: e.clientY - r.top }; onRootPointerMove(e) }}
+      onPointerMove={onRootPointerMove}
       onPointerUp={onRootPointerUp}
       onPointerCancel={cancelInteraction}
       onDoubleClick={(e) => {
@@ -796,13 +1146,15 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
           data={model}
           nodesById={nodesById}
           selectedEdge={selectedEdge}
+          selectedEdges={extraEdges}
+          visible={visibleWorld}
           editingLabel={editingEdgeLabel}
           zm={zm}
           connecting={Boolean(preview)}
           {...edgeHandlers}
           preview={preview}
         />
-        {model.nodes.map((node, index) => (
+        {model.nodes.map((node, index) => (!rendered || rendered.has(node.id)) && (
           <Node
             owner={owner}
             previewEnabled={!zoomedOut}
@@ -821,17 +1173,21 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
         ))}
       </div>
 
-      {snapGuides.map((g, i) => {
-        const a = worldToScreen(viewport, g.x1, g.y1)
-        const b = worldToScreen(viewport, g.x2, g.y2)
-        return (
-          <div
-            key={i}
-            className="canvas-snap-guide"
-            style={{ left: Math.min(a.x, b.x), top: Math.min(a.y, b.y), width: g.orientation === 'v' ? 1 : Math.abs(b.x - a.x), height: g.orientation === 'v' ? Math.abs(b.y - a.y) : 1 }}
-          />
-        )
-      })}
+      {snapGuides.length > 0 && (
+        <svg className="canvas-snap-guides" width="100%" height="100%">
+          {snapGuides.map((g, i) => {
+            const a = worldToScreen(viewport, g.x1, g.y1)
+            const b = worldToScreen(viewport, g.x2, g.y2)
+            return (
+              <g key={i} className="canvas-snap-guide" data-orientation={g.orientation}>
+                <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} />
+                <circle cx={a.x} cy={a.y} r={4} />
+                <circle cx={b.x} cy={b.y} r={4} />
+              </g>
+            )
+          })}
+        </svg>
+      )}
 
       {groupSelection && !draggingIds.size && (
         <div
@@ -872,7 +1228,7 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
           actions={{
             onRemove: deleteSelection,
             onColor: applyColor,
-            onZoomToSelection: zoomToSelection,
+            onZoomToSelection: zoomToSelectionEased,
             onCreateGroup: createGroupFromSelection,
             onAlign: openAlignMenu,
             onLineDirection: openLineDirectionMenu,
@@ -889,10 +1245,10 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
         owner={owner}
         readOnly={readOnly}
         onUnlock={() => applyViewControl('locked', false)}
-        onZoomIn={() => applyViewControl('zoom-in')}
-        onZoomOut={() => applyViewControl('zoom-out')}
-        onReset={() => applyViewControl('zoom', 1)}
-        onFit={() => applyViewControl('fit')}
+        onZoomIn={() => zoomStep(1)}
+        onZoomOut={() => zoomStep(-1)}
+        onReset={resetZoom}
+        onFit={() => fitTo(modelRef.current.nodes, true)}
         onUndo={doUndo}
         onRedo={doRedo}
       />

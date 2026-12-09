@@ -310,7 +310,7 @@ export function registerCanvasSurfaces(pluginApi: ValleyPluginApi, owner = captu
             session.recordHistory?.(original.data, next); session.restore({ nodeIds: nodes.map(node => node.id), edgeId: null })
           } else {
             if (!input.nodeIds.length || input.edgeId) throw Object.assign(new Error('Select Canvas cards to copy.'), { code: 'INVALID_SELECTION', outcome: 'not-applied' })
-            const selection = new Set(input.nodeIds), content = serializeCanvas({ nodes: original.data.nodes.filter(node => selection.has(node.id)), edges: original.data.edges.filter(edge => selection.has(edge.fromNode) && selection.has(edge.toNode)) })
+            const selection = new Set(input.nodeIds), copied = original.data.nodes.filter(node => selection.has(node.id)), box = boundsOf(copied), content = serializeCanvas({ nodes: copied, edges: original.data.edges.filter(edge => selection.has(edge.fromNode) && selection.has(edge.toNode)), ...(box ? { extra: { center: { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) } } } : {}) })
             if (new TextEncoder().encode(content).byteLength > 512 * 1024) throw Object.assign(new Error('Canvas clipboard content exceeds 512 KiB.'), { code: 'RESOURCE_LIMIT', outcome: 'not-applied' })
             if (typeof clipboard.writeClipboardText !== 'function') throw unavailable()
             await clipboard.writeClipboardText(content)

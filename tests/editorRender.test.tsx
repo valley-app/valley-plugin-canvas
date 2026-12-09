@@ -3,8 +3,8 @@ import { registerCanvasSurfaces } from '../src/surfaces'
 import { PLUGIN_SURFACE_V1 } from '@valley/plugin-sdk'
 import { canvasSession, canvasDraft } from '../src/session'
 import { editCanvasTarget } from '../src/commands'
-import { describe, expect, it, beforeEach, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, beforeEach, vi } from 'vitest'
+import { act, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { withHostUi } from './support/hostUi'
 import { createMockValleyApi, type MockValleyApi } from '@valley/plugin-testkit'
 import { initRuntime } from '../src/runtime'
@@ -13,6 +13,7 @@ import CanvasEditor from '../src/CanvasEditor'
 /** A workspace tab: the file view renders the editor, not the embedded minimap. */
 const TAB = { id: 'tab-1', kind: 'file', path: 'Test.canvas' }
 import { parseCanvas, serializeCanvas, type CanvasData } from '../src/canvasModel'
+import { fitView } from '../src/geometry'
 
 const oneCard: CanvasData = {
   nodes: [{ id: 'a', type: 'text', text: 'Hello canvas', x: 0, y: 0, width: 250, height: 120 }],
@@ -118,10 +119,10 @@ describe('CanvasEditor', () => {
     const selected = canvasSession('Test.canvas')!.get().nodeIds
     expect(selected).toHaveLength(1)
     if (ctrlKey) expect(selected[0]).not.toBe('a')
-    fireEvent.pointerMove(card, { pointerId: 8, buttons: 1, clientX: 14, clientY: 10 })
+    fireEvent.pointerMove(card, { pointerId: 8, buttons: 1, clientX: 14, clientY: 10, ctrlKey })
     expect(root.setPointerCapture).toHaveBeenCalledTimes(1)
     expect(root.setPointerCapture).toHaveBeenCalledWith(8)
-    fireEvent.pointerMove(root, { pointerId: 8, buttons: 1, clientX: 80, clientY: 50 })
+    fireEvent.pointerMove(root, { pointerId: 8, buttons: 1, clientX: 80, clientY: 50, ctrlKey })
     expect(root.setPointerCapture).toHaveBeenCalledTimes(1)
     expect(container.querySelector(`[data-node-id="${selected[0]}"]`)).toHaveClass('is-dragging')
     fireEvent.pointerUp(root, { pointerId: 8, clientX: 80, clientY: 50 })
@@ -280,7 +281,7 @@ describe('CanvasEditor', () => {
     expect(canvasSession('Test.canvas')!.get().data).toEqual(oneCard)
   })
 
-  it('keeps one wheel subscription across rerenders and reads current scaled geometry for zoom pivots', async () => {
+  it('keeps one wheel subscription across rerenders and reads current scaled geometry for zoom-in pivots', async () => {
     const { container, rerender, unmount } = mountWith({ 'Test.canvas': serializeCanvas(oneCard) })
     await screen.findByText('Hello canvas')
     const root = container.querySelector('.canvas-root') as HTMLElement
@@ -294,8 +295,9 @@ describe('CanvasEditor', () => {
       left = offset
       rerender(<CanvasEditor relPath="Test.canvas" tab={TAB} />)
       const before = canvasSession('Test.canvas')!.get().viewport
-      fireEvent.wheel(root, { clientX: left + 50, clientY: 45, ctrlKey: true, deltaY: 30 })
+      fireEvent.wheel(root, { clientX: left + 50, clientY: 45, ctrlKey: true, deltaY: -30 })
       const after = canvasSession('Test.canvas')!.get().viewport
+      expect(after.zoom).toBeGreaterThan(before.zoom)
       expect((100 - after.x) / after.zoom).toBeCloseTo((100 - before.x) / before.zoom)
       expect((50 - after.y) / after.zoom).toBeCloseTo((50 - before.y) / before.zoom)
     }
@@ -303,6 +305,21 @@ describe('CanvasEditor', () => {
     expect(remove.mock.calls.filter(([type]) => type === 'wheel')).toHaveLength(0)
     unmount()
     expect(remove.mock.calls.filter(([type]) => type === 'wheel')).toHaveLength(1)
+  })
+
+  it('zooms out about the pane centre, not the pointer', async () => {
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas(oneCard) })
+    await screen.findByText('Hello canvas')
+    const root = container.querySelector('.canvas-root') as HTMLElement
+    Object.defineProperty(root, 'clientWidth', { configurable: true, value: 800 })
+    Object.defineProperty(root, 'clientHeight', { configurable: true, value: 400 })
+    vi.spyOn(root, 'getBoundingClientRect').mockReturnValue({ x: 0, y: 0, left: 0, top: 0, right: 800, bottom: 400, width: 800, height: 400, toJSON: () => ({}) })
+    const before = canvasSession('Test.canvas')!.get().viewport
+    fireEvent.wheel(root, { clientX: 30, clientY: 20, ctrlKey: true, deltaY: 30 })
+    const after = canvasSession('Test.canvas')!.get().viewport
+    expect(after.zoom).toBeLessThan(before.zoom)
+    expect((400 - after.x) / after.zoom).toBeCloseTo((400 - before.x) / before.zoom)
+    expect((200 - after.y) / after.zoom).toBeCloseTo((200 - before.y) / before.zoom)
   })
 
   it('passes the containing Canvas as the context of an embedded Base', async () => {
@@ -341,7 +358,7 @@ describe('CanvasEditor', () => {
     expect(canvasSession('Test.canvas')?.get().data.edges).toHaveLength(3)
   })
 
-  it('resolves a connection target in its own document when the editor is mounted in a frame', async () => {
+  it('resolves a connection target by board geometry when the editor is mounted in a frame', async () => {
     mock = withHostUi(createMockValleyApi({ manifest: { id: 'canvas' }, files: { 'Test.canvas': serializeCanvas({ nodes: wired.nodes, edges: [] }) } }))
     initRuntime(mock.api)
     const frame = document.createElement('iframe')
@@ -356,14 +373,10 @@ describe('CanvasEditor', () => {
     Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: parentHit })
     try {
       await mounted.findByText('Node A')
-      const target = container.querySelector('[data-node-id="b"]')!
-      const frameHit = vi.fn(() => target)
-      Object.defineProperty(frameDocument, 'elementFromPoint', { configurable: true, value: frameHit })
       fireEvent.pointerDown(container.querySelector('[data-node-id="a"] .canvas-node-connection-point[data-side="right"]')!, { button: 0, pointerId: 9 })
       fireEvent.pointerUp(container.querySelector('.canvas-root')!, { pointerId: 9, clientX: 420, clientY: 20 })
       expect(canvasSession('Test.canvas')?.get().data.nodes).toHaveLength(2)
       expect(canvasSession('Test.canvas')?.get().data.edges).toEqual([expect.objectContaining({ fromNode: 'a', toNode: 'b' })])
-      expect(frameHit).toHaveBeenCalledWith(420, 20)
       expect(parentHit).not.toHaveBeenCalled()
       await act(async () => { await mock.runBeforeUnload() })
     } finally {
@@ -374,18 +387,43 @@ describe('CanvasEditor', () => {
     }
   })
 
-  it('creates a card and connection together when releasing a port onto empty space', async () => {
+  it('offers a card or a note when a new connection is released onto empty space, placed facing back at the source', async () => {
     const { container } = mountWith({ 'Test.canvas': serializeCanvas(oneCard) })
     await screen.findByText('Hello canvas')
-    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => null })
     await act(async () => {
       fireEvent.pointerDown(container.querySelector('.canvas-node-connection-point[data-side="right"]')!, { button: 0, pointerId: 5 })
+      fireEvent.pointerMove(container.querySelector('.canvas-root')!, { pointerId: 5, buttons: 1, clientX: 800, clientY: 400 })
       fireEvent.pointerUp(container.querySelector('.canvas-root')!, { pointerId: 5, clientX: 800, clientY: 400 })
     })
+    await waitFor(() => expect(mock.menus.length).toBeGreaterThan(0))
+    const items = mock.menus.at(-1)!
+    expect(items.filter((item) => 'label' in item).map((item) => item.label)).toEqual(['Add card', 'Add note from realm'])
+    // The mock presenter closes the menu at once: nothing was added and the preview clears.
+    await waitFor(() => expect(container.querySelector('.canvas-edge-preview')).toBeNull())
+    expect(canvasSession('Test.canvas')!.get().data).toEqual(oneCard)
+    await act(async () => { await items.find((item) => item.label === 'Add card')!.onSelect!({ newTab: false }) })
     const data = canvasSession('Test.canvas')!.get().data
     expect(data.nodes).toHaveLength(2)
-    expect(data.edges).toMatchObject([{ fromNode: 'a', toNode: data.nodes[1].id }])
+    expect(data.nodes[1]).toMatchObject({ type: 'text', x: 800, y: 370, width: 250, height: 60 })
+    expect(data.edges).toMatchObject([{ fromNode: 'a', fromSide: 'right', toNode: data.nodes[1].id, toSide: 'left' }])
     expect(mock.undoActions).toHaveLength(1)
+  })
+
+  it('lists the notes a dropped connection\'s source note links to', async () => {
+    const data: CanvasData = { nodes: [{ id: 'n', type: 'file', file: 'Source.md', x: 0, y: 0, width: 400, height: 400 }], edges: [] }
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas(data), 'Source.md': 'See [[Target]] and [other](Folder/Other.md) and [[Missing]].', 'Target.md': '# Target', 'Folder/Other.md': '# Other' })
+    await waitFor(() => expect(container.querySelector('[data-node-id="n"]')).toBeTruthy())
+    await act(async () => {
+      fireEvent.pointerDown(container.querySelector('.canvas-node-connection-point[data-side="bottom"]')!, { button: 0, pointerId: 6 })
+      fireEvent.pointerUp(container.querySelector('.canvas-root')!, { pointerId: 6, clientX: 200, clientY: 900 })
+    })
+    await waitFor(() => expect(mock.menus.length).toBeGreaterThan(0))
+    const items = mock.menus.at(-1)!
+    expect(items.filter((item) => 'label' in item).map((item) => item.label)).toEqual(['Add card', 'Add note from realm', 'Target', 'Other'])
+    await act(async () => { await items.find((item) => item.label === 'Other')!.onSelect!({ newTab: false }) })
+    const after = canvasSession('Test.canvas')!.get().data
+    expect(after.nodes[1]).toMatchObject({ type: 'file', file: 'Folder/Other.md', x: 0, y: 900, width: 400, height: 400 })
+    expect(after.edges).toMatchObject([{ fromNode: 'n', fromSide: 'bottom', toSide: 'top' }])
   })
 
   it('embeds HTTP pages in the host browser guest and never loads executable URLs', async () => {
@@ -830,5 +868,461 @@ describe('CanvasEditor chrome', () => {
     expect(body.textContent).toContain('## Simplicity')
     expect(body.textContent).not.toContain('Intro.')
     expect(body.textContent).not.toContain('Edit.')
+  })
+})
+
+describe('CanvasEditor board mechanics', () => {
+  let mock: MockValleyApi
+
+  function mountWith(files: Record<string, string>, settings: Record<string, unknown> = {}): ReturnType<typeof render> {
+    mock = withHostUi(createMockValleyApi({ manifest: { id: 'canvas' }, files, settings }))
+    initRuntime(mock.api)
+    return render(<CanvasEditor relPath="Test.canvas" tab={TAB} />)
+  }
+
+  /** Give the board pane a real size (jsdom has no layout), before it mounts. */
+  function sizePane(width = 800, height = 600): void {
+    const isRoot = (el: Element): boolean => el.classList?.contains('canvas-root') ?? false
+    const rect = Element.prototype.getBoundingClientRect
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) { return isRoot(this) ? width : 0 })
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) { return isRoot(this) ? height : 0 })
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return isRoot(this) ? { x: 0, y: 0, left: 0, top: 0, right: width, bottom: height, width, height, toJSON: () => ({}) } as DOMRect : rect.call(this)
+    })
+  }
+
+  afterEach(() => { vi.restoreAllMocks() })
+
+  const view = (): { x: number; y: number; zoom: number } => canvasSession('Test.canvas')!.get().viewport
+  const data = (): CanvasData => canvasSession('Test.canvas')!.get().data
+  const selected = (): string[] => canvasSession('Test.canvas')!.get().nodeIds
+  const nodeOf = (id: string): CanvasData['nodes'][number] | undefined => data().nodes.find((node) => node.id === id)
+  const rootOf = (container: HTMLElement): HTMLElement => container.querySelector('.canvas-root') as HTMLElement
+  const nodeEl = (container: HTMLElement, id: string): HTMLElement => container.querySelector(`[data-node-id="${id}"]`) as HTMLElement
+  const click = (container: HTMLElement, id: string, init: Record<string, unknown> = {}): void => {
+    fireEvent.pointerDown(nodeEl(container, id), { button: 0, pointerId: 1, clientX: 1, clientY: 1, ...init })
+    fireEvent.pointerUp(rootOf(container), { pointerId: 1, clientX: 1, clientY: 1 })
+  }
+  const card = (id: string, x: number, y: number, width = 100, height = 100): CanvasData['nodes'][number] => ({ id, type: 'text', text: id, x, y, width, height })
+
+  it('nudges the selection a grid step with the arrow keys, five with Shift, as one undo step for a quick burst', async () => {
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas(oneCard) })
+    await screen.findByText('Hello canvas')
+    click(container, 'a')
+    fireEvent.keyDown(rootOf(container), { key: 'ArrowRight' })
+    fireEvent.keyDown(rootOf(container), { key: 'ArrowDown', shiftKey: true })
+    expect(data().nodes[0]).toMatchObject({ x: 20, y: 100 })
+    expect(mock.undoActions).toHaveLength(1)
+    // Modifier combinations are left to the host.
+    fireEvent.keyDown(rootOf(container), { key: 'ArrowLeft', ctrlKey: true })
+    expect(data().nodes[0]).toMatchObject({ x: 20, y: 100 })
+  })
+
+  it('first steps an off-grid selection onto the grid when grid snap is on', async () => {
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas({ nodes: [card('a', 7, 3)], edges: [] }) }, { snapToGrid: true })
+    await screen.findByText('a')
+    click(container, 'a')
+    fireEvent.keyDown(rootOf(container), { key: 'ArrowLeft' })
+    expect(data().nodes[0]).toMatchObject({ x: 0, y: 3 })
+    fireEvent.keyDown(rootOf(container), { key: 'ArrowLeft' })
+    expect(data().nodes[0]).toMatchObject({ x: -20, y: 3 })
+    fireEvent.keyDown(rootOf(container), { key: 'ArrowDown' })
+    expect(data().nodes[0]).toMatchObject({ x: -20, y: 20 })
+  })
+
+  it('eases the zoom buttons about the pane centre instead of jumping', async () => {
+    sizePane()
+    mountWith({ 'Test.canvas': serializeCanvas(oneCard) })
+    await screen.findByText('Hello canvas')
+    const before = view()
+    const centre = { x: (400 - before.x) / before.zoom, y: (300 - before.y) / before.zoom }
+    fireEvent.click(screen.getByLabelText('Zoom out'))
+    expect(view()).toEqual(before)
+    await waitFor(() => expect(view().zoom).toBeCloseTo(before.zoom * 2 ** -0.5, 6))
+    expect((400 - view().x) / view().zoom).toBeCloseTo(centre.x)
+    expect((300 - view().y) / view().zoom).toBeCloseTo(centre.y)
+  })
+
+  it('smart-zooms to the card under the pointer, else to the whole board', async () => {
+    sizePane()
+    const board: CanvasData = { nodes: [card('a', 0, 0), card('b', 1000, 0, 200, 100)], edges: [] }
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas(board) })
+    await screen.findByText('b')
+    const v = view()
+    const over = { x: 1100 * v.zoom + v.x, y: 50 * v.zoom + v.y }
+    fireEvent.wheel(rootOf(container), { clientX: over.x, clientY: over.y, ctrlKey: true, deltaX: 0, deltaY: 0 })
+    await waitFor(() => expect(view()).toEqual(fitView({ x: 1000, y: 0, width: 200, height: 100 }, 800, 600)))
+    fireEvent.wheel(rootOf(container), { clientX: 790, clientY: 590, ctrlKey: true, deltaX: 0, deltaY: 0 })
+    await waitFor(() => expect(view()).toEqual(fitView({ x: 0, y: 0, width: 1200, height: 100 }, 800, 600)))
+  })
+
+  it('pans with a right-button drag and opens the board menu only for a right click that did not move', async () => {
+    sizePane()
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas(oneCard) })
+    await screen.findByText('Hello canvas')
+    const root = rootOf(container)
+    const before = view()
+    fireEvent.pointerDown(root, { button: 2, pointerId: 3, clientX: 100, clientY: 100 })
+    fireEvent.contextMenu(root, { clientX: 100, clientY: 100 })
+    fireEvent.pointerMove(root, { pointerId: 3, buttons: 2, clientX: 160, clientY: 130 })
+    fireEvent.pointerUp(root, { pointerId: 3, clientX: 160, clientY: 130 })
+    expect(view()).toEqual({ ...before, x: before.x + 60, y: before.y + 30 })
+    // Windows sends the context menu after the release: it is swallowed too.
+    fireEvent.contextMenu(root, { clientX: 160, clientY: 130 })
+    await act(async () => {})
+    expect(mock.menus).toHaveLength(0)
+    fireEvent.pointerDown(root, { button: 2, pointerId: 4, clientX: 100, clientY: 50 })
+    fireEvent.contextMenu(root, { clientX: 100, clientY: 50 })
+    expect(mock.menus).toHaveLength(0)
+    fireEvent.pointerUp(root, { pointerId: 4, clientX: 100, clientY: 50 })
+    await waitFor(() => expect(mock.menus).toHaveLength(1))
+    // The new card's top-left corner is where the board was right-clicked, at its default size.
+    const at = { x: (100 - view().x) / view().zoom, y: (50 - view().y) / view().zoom }
+    await act(async () => { await mock.menus[0].find((item) => item.label === 'Add card')!.onSelect!({ newTab: false }) })
+    expect(data().nodes[1]).toMatchObject({ type: 'text', x: Math.round(at.x), y: Math.round(at.y), width: 250, height: 60 })
+  })
+
+  it('marquee-selects cards it touches and groups only when it holds them whole; Shift toggles', async () => {
+    const board: CanvasData = { nodes: [{ id: 'g', type: 'group', label: 'G', x: 0, y: 0, width: 400, height: 400 }, card('c', 50, 50), card('d', 500, 0)], edges: [] }
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas(board) })
+    await screen.findByText('c')
+    const root = rootOf(container)
+    const marquee = (from: [number, number], to: [number, number], shiftKey = false): void => {
+      fireEvent.pointerDown(root, { button: 0, pointerId: 2, clientX: from[0], clientY: from[1], shiftKey })
+      fireEvent.pointerMove(root, { pointerId: 2, buttons: 1, clientX: to[0], clientY: to[1], shiftKey })
+      fireEvent.pointerUp(root, { pointerId: 2, clientX: to[0], clientY: to[1], shiftKey })
+    }
+    marquee([40, 40], [160, 160])
+    expect(selected()).toEqual(['c'])
+    marquee([-10, -10], [410, 410])
+    expect(selected().sort()).toEqual(['c', 'g'])
+    marquee([490, 10], [520, 20], true)
+    expect(selected().sort()).toEqual(['c', 'd', 'g'])
+    marquee([60, 60], [70, 70], true)
+    expect(selected().sort()).toEqual(['d', 'g'])
+  })
+
+  it('toggles a drag copy live with the clone key and keeps the copy ids stable', async () => {
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas(oneCard) })
+    await screen.findByText('Hello canvas')
+    const root = rootOf(container)
+    root.setPointerCapture = vi.fn()
+    fireEvent.pointerDown(nodeEl(container, 'a'), { button: 0, pointerId: 9, clientX: 10, clientY: 10, ctrlKey: true })
+    fireEvent.pointerMove(root, { pointerId: 9, buttons: 1, clientX: 50, clientY: 10, ctrlKey: true })
+    expect(data().nodes).toHaveLength(2)
+    const copy = data().nodes[1].id
+    fireEvent.pointerMove(root, { pointerId: 9, buttons: 1, clientX: 60, clientY: 10 })
+    expect(data().nodes).toHaveLength(1)
+    expect(data().nodes[0]).toMatchObject({ id: 'a', x: 50 })
+    fireEvent.pointerMove(root, { pointerId: 9, buttons: 1, clientX: 70, clientY: 10, ctrlKey: true })
+    expect(data().nodes.map((node) => node.id)).toEqual(['a', copy])
+    expect(data().nodes[0]).toMatchObject({ x: 0 })
+    fireEvent.pointerMove(root, { pointerId: 9, buttons: 1, clientX: 80, clientY: 10 })
+    fireEvent.pointerUp(root, { pointerId: 9, clientX: 80, clientY: 10 })
+    expect(data().nodes).toEqual([{ ...oneCard.nodes[0], x: 70 }])
+    expect(mock.undoActions).toHaveLength(1)
+  })
+
+  it('snaps a dragged card to the edges of cards in view, draws the guide, and lets Alt bypass the snap', async () => {
+    const board: CanvasData = { nodes: [card('a', 0, 300), card('b', 300, 0)], edges: [] }
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas(board) })
+    await screen.findByText('b')
+    const root = rootOf(container)
+    root.setPointerCapture = vi.fn()
+    fireEvent.pointerDown(nodeEl(container, 'a'), { button: 0, pointerId: 5, clientX: 50, clientY: 350 })
+    fireEvent.pointerMove(root, { pointerId: 5, buttons: 1, clientX: 50, clientY: 54 })
+    expect(nodeOf('a')).toMatchObject({ x: 0, y: 0 })
+    expect(container.querySelectorAll('.canvas-snap-guides .canvas-snap-guide').length).toBeGreaterThan(0)
+    fireEvent.pointerMove(root, { pointerId: 5, buttons: 1, clientX: 50, clientY: 54, altKey: true })
+    expect(nodeOf('a')).toMatchObject({ x: 0, y: 4 })
+    expect(container.querySelector('.canvas-snap-guide')).toBeNull()
+    fireEvent.pointerMove(root, { pointerId: 5, buttons: 1, clientX: 50, clientY: 54 })
+    fireEvent.pointerUp(root, { pointerId: 5, clientX: 50, clientY: 54 })
+    expect(container.querySelector('.canvas-snap-guide')).toBeNull()
+    expect(nodeOf('a')).toMatchObject({ x: 0, y: 0 })
+  })
+
+  it('snaps a whole dragged set to the grid by its bounding box, keeping the cards\' own offsets', async () => {
+    const board: CanvasData = { nodes: [card('a', 3, 7), card('b', 1000, 1011)], edges: [] }
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas(board) }, { snapToGrid: true, snapToObjects: false })
+    await screen.findByText('b')
+    const root = rootOf(container)
+    root.setPointerCapture = vi.fn()
+    fireEvent.keyDown(root, { key: 'a', ctrlKey: true })
+    fireEvent.pointerDown(nodeEl(container, 'a'), { button: 0, pointerId: 7, clientX: 10, clientY: 10 })
+    fireEvent.pointerMove(root, { pointerId: 7, buttons: 1, clientX: 35, clientY: 22 })
+    fireEvent.pointerUp(root, { pointerId: 7, clientX: 35, clientY: 22 })
+    expect(data().nodes.map(({ x, y }) => ({ x, y }))).toEqual([{ x: 20, y: 20 }, { x: 1017, y: 1024 }])
+  })
+
+  it('scrolls the board while a drag holds the pointer near the pane edge', async () => {
+    sizePane()
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas(oneCard) })
+    await screen.findByText('Hello canvas')
+    const root = rootOf(container)
+    root.setPointerCapture = vi.fn()
+    const before = view()
+    const start = { x: 125 * before.zoom + before.x, y: 60 * before.zoom + before.y }
+    fireEvent.pointerDown(nodeEl(container, 'a'), { button: 0, pointerId: 4, clientX: start.x, clientY: start.y })
+    fireEvent.pointerMove(root, { pointerId: 4, buttons: 1, clientX: 795, clientY: start.y })
+    const landed = data().nodes[0].x
+    await waitFor(() => expect(view().x).toBeLessThan(before.x - 20))
+    // The card stays under the pointer, so it travelled further across the board.
+    expect(data().nodes[0].x).toBeGreaterThan(landed)
+    fireEvent.pointerUp(root, { pointerId: 4, clientX: 795, clientY: start.y })
+    const stopped = view().x
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(view().x).toBe(stopped)
+  })
+
+  it('snaps a new connection to the nearest side of a card within reach before the pointer gets there', async () => {
+    const board: CanvasData = { nodes: [card('a', 0, 0, 200, 100), card('b', 400, 0, 200, 100)], edges: [] }
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas(board) })
+    await screen.findByText('b')
+    const root = rootOf(container)
+    fireEvent.pointerDown(nodeEl(container, 'a').querySelector('.canvas-node-connection-point[data-side="right"]')!, { button: 0, pointerId: 6 })
+    fireEvent.pointerMove(root, { pointerId: 6, buttons: 1, clientX: 388, clientY: 50 })
+    expect(container.querySelector('.canvas-edge-preview')).toBeTruthy()
+    fireEvent.pointerUp(root, { pointerId: 6, clientX: 388, clientY: 50 })
+    expect(data().edges).toMatchObject([{ fromNode: 'a', fromSide: 'right', toNode: 'b', toSide: 'left' }])
+    fireEvent.pointerDown(nodeEl(container, 'a').querySelector('.canvas-node-connection-point[data-side="bottom"]')!, { button: 0, pointerId: 7 })
+    fireEvent.pointerMove(root, { pointerId: 7, buttons: 1, clientX: 500, clientY: 110 })
+    fireEvent.pointerUp(root, { pointerId: 7, clientX: 500, clientY: 110 })
+    expect(data().edges[1]).toMatchObject({ fromNode: 'a', fromSide: 'bottom', toNode: 'b', toSide: 'bottom' })
+    expect(mock.menus).toHaveLength(0)
+  })
+
+  it('edits a connection label with a second click, and deletes a mixed card-and-connection selection', async () => {
+    const board: CanvasData = { nodes: [card('a', 0, 0, 200, 100), card('b', 400, 0, 200, 100), card('c', 0, 400)], edges: [{ id: 'e', fromNode: 'a', fromSide: 'right', toNode: 'b', toSide: 'left' }] }
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas(board) })
+    await screen.findByText('b')
+    const root = rootOf(container)
+    const path = (): Element => container.querySelector('[data-edge-id="e"] .canvas-interaction-path')!
+    fireEvent.pointerDown(path(), { button: 0, pointerId: 1, clientX: 300, clientY: 50 })
+    fireEvent.pointerUp(root, { pointerId: 1, clientX: 300, clientY: 50 })
+    expect(container.querySelector('.canvas-path-label.is-editing')).toBeNull()
+    fireEvent.pointerDown(path(), { button: 0, pointerId: 1, clientX: 300, clientY: 50 })
+    fireEvent.pointerUp(root, { pointerId: 1, clientX: 300, clientY: 50 })
+    expect(container.querySelector('.canvas-path-label.is-editing')).toBeTruthy()
+    fireEvent.keyDown(container.querySelector('.canvas-path-label.is-editing')!, { key: 'Escape' })
+    click(container, 'c')
+    fireEvent.pointerDown(path(), { button: 0, pointerId: 1, clientX: 300, clientY: 50, shiftKey: true })
+    fireEvent.pointerUp(root, { pointerId: 1, clientX: 300, clientY: 50 })
+    expect(container.querySelector('[data-edge-id="e"]')).toHaveClass('is-focused')
+    expect(selected()).toEqual(['c'])
+    fireEvent.keyDown(root, { key: 'Delete' })
+    expect(data().nodes.map((node) => node.id)).toEqual(['a', 'b'])
+    expect(data().edges).toEqual([])
+  })
+
+  it('copies with the selection centre and pastes at the centre of the view', async () => {
+    sizePane()
+    let clipboard = ''
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn(async (text: string) => { clipboard = text }), readText: vi.fn(async () => clipboard) } })
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas(oneCard) })
+    await screen.findByText('Hello canvas')
+    const root = rootOf(container)
+    click(container, 'a')
+    fireEvent.keyDown(root, { key: 'c', ctrlKey: true })
+    await waitFor(() => expect(clipboard).not.toBe(''))
+    expect(JSON.parse(clipboard).center).toEqual({ x: 125, y: 60 })
+    fireEvent.wheel(root, { clientX: 400, clientY: 300, deltaX: 300, deltaY: 200 })
+    const v = view()
+    const centre = { x: (400 - v.x) / v.zoom, y: (300 - v.y) / v.zoom }
+    fireEvent.keyDown(root, { key: 'v', ctrlKey: true })
+    await waitFor(() => expect(data().nodes).toHaveLength(2))
+    expect(data().nodes[1]).toMatchObject({ x: Math.round(centre.x - 125), y: Math.round(centre.y - 60), width: 250, height: 120 })
+  })
+
+  it('lays several dropped files out by name, ten to a row, the first centred on the drop point, all selected', async () => {
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas({ nodes: [], edges: [] }) })
+    await waitFor(() => expect(canvasSession('Test.canvas')?.get().ready).toBe(true))
+    const paths = ['b/Zeta.md', 'a/Alpha.md', 'Beta.md']
+    // jsdom's drag events carry no pointer position; a browser's always do.
+    const drop = createEvent.drop(rootOf(container), { dataTransfer: { getData: (type: string) => type === 'application/x-valley-path' ? paths.join('\n') : '' } })
+    Object.defineProperties(drop, { clientX: { value: 0 }, clientY: { value: 0 } })
+    fireEvent(rootOf(container), drop)
+    expect(data().nodes.map((node) => node.type === 'file' && [node.file, node.x, node.y])).toEqual([['a/Alpha.md', -200, -200], ['Beta.md', 245, -200], ['b/Zeta.md', 690, -200]])
+    expect(selected()).toHaveLength(3)
+    expect(mock.undoActions).toHaveLength(1)
+    // Let the file cards finish reading their (missing) notes.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+  })
+
+  it('remembers where a board was left and reopens it there', async () => {
+    sizePane()
+    const files = { 'Test.canvas': serializeCanvas(oneCard) }
+    mock = withHostUi(createMockValleyApi({ manifest: { id: 'canvas' }, files }))
+    initRuntime(mock.api)
+    const first = render(<CanvasEditor relPath="Test.canvas" tab={TAB} />)
+    await screen.findByText('Hello canvas')
+    fireEvent.wheel(rootOf(first.container), { clientX: 400, clientY: 300, deltaX: 140, deltaY: -60 })
+    const left = view()
+    await waitFor(() => expect(mock.api.cache.set).toHaveBeenCalledWith('canvas.view', 'Test.canvas', expect.objectContaining({ readOnly: false })), { timeout: 2000 })
+    first.unmount()
+    render(<CanvasEditor relPath="Test.canvas" tab={TAB} />)
+    await screen.findByText('Hello canvas')
+    await waitFor(() => {
+      expect(view().x).toBeCloseTo(left.x)
+      expect(view().y).toBeCloseTo(left.y)
+      expect(view().zoom).toBeCloseTo(left.zoom)
+    })
+  })
+
+  it('mounts only cards in view, a few per frame, and culls connections out of view', async () => {
+    sizePane()
+    const frames: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => { frames.push(callback); return frames.length })
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+    const nodes = Array.from({ length: 25 }, (_, i) => card(`n${i}`, (i % 5) * 120, Math.floor(i / 5) * 120))
+    const board: CanvasData = { nodes: [...nodes, card('far1', 9000, 9000), card('far2', 9400, 9000)], edges: [{ id: 'near', fromNode: 'n0', toNode: 'n1' }, { id: 'far', fromNode: 'far1', toNode: 'far2' }] }
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas(board) })
+    await waitFor(() => expect(container.querySelectorAll('.canvas-node').length).toBeGreaterThan(0))
+    expect(container.querySelectorAll('.canvas-node').length).toBeLessThanOrEqual(10)
+    while (frames.length) await act(async () => { frames.shift()!(0) })
+    // The initial fit takes in the far cards too; zoom to the near cluster to leave them off screen.
+    act(() => { canvasSession('Test.canvas')!.get() })
+    fireEvent.keyDown(rootOf(container), { key: 'a', ctrlKey: true })
+    fireEvent.keyDown(rootOf(container), { key: 'Escape' })
+    click(container, 'n0')
+    fireEvent.wheel(rootOf(container), { clientX: 0, clientY: 0, ctrlKey: true, deltaY: -400 })
+    while (frames.length) await act(async () => { frames.shift()!(0) })
+    expect(nodeEl(container, 'far1')).toBeNull()
+    expect(nodeEl(container, 'n0')).toBeTruthy()
+    expect(container.querySelector('[data-edge-id="far"]')).toBeNull()
+  })
+
+  it('brings dragged cards to the front, and frames a multi-selection with its exact bounds', async () => {
+    const board: CanvasData = { nodes: [card('under', 0, 0, 200, 100), card('over', 20, 20, 200, 100)], edges: [] }
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas(board) })
+    await screen.findByText('over')
+    const root = rootOf(container)
+    root.setPointerCapture = vi.fn()
+    fireEvent.pointerDown(nodeEl(container, 'under'), { button: 0, pointerId: 3, clientX: 5, clientY: 5 })
+    fireEvent.pointerMove(root, { pointerId: 3, buttons: 1, clientX: 105, clientY: 5 })
+    fireEvent.pointerUp(root, { pointerId: 3, clientX: 105, clientY: 5 })
+    expect(data().nodes.map((node) => node.id)).toEqual(['over', 'under'])
+    fireEvent.keyDown(root, { key: 'a', ctrlKey: true })
+    const box = container.querySelector('.mod-group-selection') as HTMLElement
+    expect([box.style.left, box.style.top, box.style.width, box.style.height]).toEqual(['20px', '0px', '280px', '120px'])
+  })
+
+  it('eases a classic mouse wheel zoom, and leaves the wheel to a card that scrolls unless Ctrl is held', async () => {
+    sizePane()
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas(oneCard) })
+    await screen.findByText('Hello canvas')
+    const root = rootOf(container)
+    const before = view()
+    const wheel = createEvent.wheel(root, { clientX: 400, clientY: 300, ctrlKey: true, deltaY: -100 })
+    Object.defineProperty(wheel, 'wheelDeltaY', { value: 120 })
+    fireEvent(root, wheel)
+    expect(view()).toEqual(before)
+    await waitFor(() => expect(view().zoom).toBeGreaterThan(before.zoom * 1.05))
+    const content = nodeEl(container, 'a').querySelector('.canvas-node-content') as HTMLElement
+    content.style.overflowY = 'auto'
+    Object.defineProperty(content, 'scrollHeight', { configurable: true, value: 500 })
+    Object.defineProperty(content, 'clientHeight', { configurable: true, value: 100 })
+    // Let the eased zoom land.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 600)) })
+    const still = view()
+    expect(still.zoom).toBeGreaterThan(before.zoom)
+    fireEvent.wheel(content, { clientX: 400, clientY: 300, deltaY: 40 })
+    expect(view()).toEqual(still)
+    fireEvent.wheel(content, { clientX: 400, clientY: 300, deltaY: -40, ctrlKey: true })
+    expect(view().zoom).toBeGreaterThan(still.zoom)
+  })
+
+  it('pinches and pans with two fingers on a touch screen', async () => {
+    sizePane()
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas(oneCard) })
+    await screen.findByText('Hello canvas')
+    const root = rootOf(container)
+    const before = view()
+    const touch = (type: 'pointerDown' | 'pointerMove' | 'pointerUp', pointerId: number, x: number, y: number): void => {
+      const event = createEvent[type](root, { pointerId, clientX: x, clientY: y, buttons: type === 'pointerUp' ? 0 : 1 })
+      Object.defineProperty(event, 'pointerType', { value: 'touch' })
+      fireEvent(root, event)
+    }
+    touch('pointerDown', 1, 300, 300)
+    touch('pointerDown', 2, 500, 300)
+    touch('pointerMove', 2, 502, 300)
+    expect(view()).toEqual(before)
+    touch('pointerMove', 1, 200, 300)
+    touch('pointerMove', 2, 600, 300)
+    expect(view().zoom).toBeCloseTo(Math.min(before.zoom * 2, 2))
+    const centre = { x: (400 - view().x) / view().zoom, y: (300 - view().y) / view().zoom }
+    expect(centre.x).toBeCloseTo((400 - before.x) / before.zoom)
+    expect(centre.y).toBeCloseTo((300 - before.y) / before.zoom)
+    touch('pointerUp', 1, 200, 300)
+    touch('pointerUp', 2, 600, 300)
+    expect(data()).toEqual(oneCard)
+  })
+
+  it('keeps a board read-only across reopening', async () => {
+    sizePane()
+    mock = withHostUi(createMockValleyApi({ manifest: { id: 'canvas' }, files: { 'Test.canvas': serializeCanvas(oneCard) } }))
+    initRuntime(mock.api)
+    const first = render(<CanvasEditor relPath="Test.canvas" tab={TAB} />)
+    await screen.findByText('Hello canvas')
+    const root = rootOf(first.container)
+    fireEvent.pointerDown(root, { button: 2, pointerId: 1, clientX: 700, clientY: 500 })
+    fireEvent.pointerUp(root, { pointerId: 1, clientX: 700, clientY: 500 })
+    fireEvent.contextMenu(root, { clientX: 700, clientY: 500 })
+    await waitFor(() => expect(mock.menus.length).toBeGreaterThan(0))
+    await act(async () => { await mock.menus.at(-1)!.find((item) => item.label === 'Read-only')!.onSelect!({ newTab: false }) })
+    expect(canvasSession('Test.canvas')!.get().readOnly).toBe(true)
+    await waitFor(() => expect(mock.api.cache.set).toHaveBeenLastCalledWith('canvas.view', 'Test.canvas', expect.objectContaining({ readOnly: true })), { timeout: 2000 })
+    first.unmount()
+    render(<CanvasEditor relPath="Test.canvas" tab={TAB} />)
+    await screen.findByText('Hello canvas')
+    await waitFor(() => expect(canvasSession('Test.canvas')!.get().readOnly).toBe(true))
+  })
+
+  it('settles media cards to their natural shape and audio cards to the player height, without an undo step', async () => {
+    class LoadingImage {
+      onload: (() => void) | null = null
+      naturalWidth = 1600
+      naturalHeight = 900
+      set src(_value: string) { setTimeout(() => this.onload?.(), 0) }
+    }
+    vi.stubGlobal('Image', LoadingImage)
+    const board: CanvasData = { nodes: [
+      { id: 'pic', type: 'file', file: 'pic.png', x: 0, y: 0, width: 400, height: 400 },
+      { id: 'song', type: 'file', file: 'song.mp3', x: 500, y: 0, width: 400, height: 400 },
+      { id: 'note', type: 'file', file: 'Note.md', x: 1000, y: 0, width: 400, height: 400 }
+    ], edges: [] }
+    mountWith({ 'Test.canvas': serializeCanvas(board), 'Note.md': '# Note' })
+    await waitFor(() => expect(data().nodes.find((node) => node.id === 'pic')).toMatchObject({ width: 400, height: 225 }))
+    expect(data().nodes.find((node) => node.id === 'song')).toMatchObject({ width: 400, height: 42 })
+    expect(data().nodes.find((node) => node.id === 'note')).toMatchObject({ width: 400, height: 400 })
+    expect(mock.undoActions).toHaveLength(0)
+    vi.unstubAllGlobals()
+  })
+
+  it('fits a text card to its text from a resizer double-click: height from top/bottom, narrowest width from the sides', async () => {
+    const board: CanvasData = { nodes: [card('t', 0, 0, 250, 300)], edges: [] }
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas(board) })
+    await screen.findByText('t')
+    const element = nodeEl(container, 't')
+    const content = element.querySelector('.canvas-node-content') as HTMLElement
+    // A stand-in layout: 600 px of text in 20 px lines, wrapped to the card width.
+    const width = (): number => parseFloat(element.style.width)
+    const height = (): number => parseFloat(element.style.height)
+    Object.defineProperty(content, 'scrollHeight', { configurable: true, get: () => Math.max(height(), Math.ceil(600 / width()) * 20) })
+    Object.defineProperty(content, 'clientHeight', { configurable: true, get: () => height() })
+    fireEvent.doubleClick(element.querySelector('.canvas-node-resizer[data-resize="s"]')!)
+    expect(data().nodes[0]).toMatchObject({ x: 0, y: 0, width: 250, height: 60 })
+    fireEvent.doubleClick(nodeEl(container, 't').querySelector('.canvas-node-resizer[data-resize="w"]')!)
+    expect(data().nodes[0]).toMatchObject({ x: 50, y: 0, width: 200, height: 60 })
+    expect(mock.undoActions).toHaveLength(1)
+  })
+
+  it('stacks groups behind every card, larger groups further back', async () => {
+    const board: CanvasData = { nodes: [card('c', 10, 10), { id: 'small', type: 'group', x: 0, y: 0, width: 200, height: 200 }, { id: 'big', type: 'group', x: -50, y: -50, width: 600, height: 600 }], edges: [] }
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas(board) })
+    await screen.findByText('c')
+    const z = (id: string): number => Number(nodeEl(container, id).style.zIndex)
+    expect(z('big')).toBeLessThan(z('small'))
+    expect(z('small')).toBeLessThan(z('c'))
   })
 })
