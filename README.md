@@ -39,6 +39,7 @@ Valley ships this core plugin as a verified release artifact in its application 
 - The board is promoted to its own compositor layer only while the view moves, so a large board zoomed out is always fully painted, and panning re-renders neither cards nor, until the view crosses a culling cell, connections.
 - Opening a board shows every card in view at once; cards that come into view later mount a few per frame.
 - Holding a dragged card, a resize, a connection or a new card near the edge of the pane scrolls the board.
+- Editing a card never moves the view, even when the card runs past the pane edge; only when zoomed far out does the board first zoom to the card.
 - A marquee selects every card it touches and a group only when it holds the whole group. Groups are always drawn behind cards, larger groups behind smaller ones; connections and their labels run between the two, so a card covers a label; dragged cards come to the front.
 - A connection leaves each card straight for 7 world units, then bends with control points half the distance out, between 70 and 150 world units.
 - A connection snaps to the nearest side of a card within 15 screen pixels. Dropped onto empty space, it offers a new card, a note, and the notes its source note links to; the new card faces back to the source.

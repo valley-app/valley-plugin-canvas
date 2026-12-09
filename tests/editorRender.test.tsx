@@ -1411,6 +1411,17 @@ describe('CanvasEditor board mechanics', () => {
     await waitFor(() => expect(view()).toEqual({ x: 400, y: 300, zoom: 1 }))
   })
 
+  it('leaves the view where it is when a double-click creates a card that runs past the pane edge', async () => {
+    sizePane()
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas({ nodes: [], edges: [] }) })
+    await waitFor(() => expect(view()).toEqual({ x: 400, y: 300, zoom: 1 }))
+    fireEvent.doubleClick(container.querySelector('.canvas-root')!, { clientX: 400, clientY: 590 })
+    await waitFor(() => expect(container.querySelector('.canvas-node.is-editing')).toBeTruthy())
+    expect(canvasSession('Test.canvas')!.get().data.nodes[0]).toMatchObject({ y: 260, height: 60 })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 400)) })
+    expect(view()).toEqual({ x: 400, y: 300, zoom: 1 })
+  })
+
   it('rounds fractional positions and sizes once a file has loaded, saved without an undo step', async () => {
     const board: CanvasData = { nodes: [{ id: 'f', type: 'text', text: 'Frac', x: 10.4, y: -3.5, width: 150.75, height: 90.25 }, card('w', 300, 0)], edges: [] }
     mountWith({ 'Test.canvas': serializeCanvas(board) })

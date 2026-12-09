@@ -375,14 +375,13 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
     if (edit) startEditing(node)
     else showBounds(node)
   }
-  /** Edit a card; zoomed far out, the board first zooms to the card, otherwise it pans just enough to show it. */
+  /** Edit a card; zoomed far out, the board first zooms to the card. Otherwise the view stays put, even when the card runs past the pane edge. */
   const startEditing = (node: CanvasNode): void => {
     if (readOnlyRef.current) return
     replaceSelection(new Set([node.id]))
     setEditingId(node.id)
     const rect = viewportSize()
     if (rect && rect.width > 0 && Math.log2(viewportRef.current.zoom) < ZOOMED_OUT_LOG2 + 0.1) animateViewport(fitView(node, rect.width, rect.height))
-    else showBounds(node)
   }
   /** Cards are centred on `at` (a pointer or drop point), or on the viewport centre. */
   const addText = (at?: Point, text = '', size?: Rect): void => {
