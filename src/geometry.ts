@@ -185,10 +185,19 @@ export function bezierPath(from: Point, fromSide: EdgeSide, to: Point, toSide: E
   return `M ${from.x} ${from.y} C ${c1.x} ${c1.y} ${c2.x} ${c2.y} ${to.x} ${to.y}`
 }
 
+/**
+ * How far a connector's control points sit out along the side normals:
+ * `clamp(distance · factor, min, max)` world units. Awaiting live measurement
+ * (README "Mechanics"); these are the best source values.
+ */
+export const EDGE_CONTROL_FACTOR = 0.5
+export const EDGE_CONTROL_MIN = 30
+export const EDGE_CONTROL_MAX = 400
+
 /** The two cubic control points {@link bezierPath} bows through. */
 function bezierControls(from: Point, fromSide: EdgeSide, to: Point, toSide: EdgeSide): [Point, Point] {
   const dist = Math.hypot(to.x - from.x, to.y - from.y)
-  const d = clamp(dist / 2, 30, 400)
+  const d = clamp(dist * EDGE_CONTROL_FACTOR, EDGE_CONTROL_MIN, EDGE_CONTROL_MAX)
   const n1 = sideNormal(fromSide)
   const n2 = sideNormal(toSide)
   return [
@@ -237,22 +246,43 @@ export const ARROW_LENGTH = 10.4
 export const ARROW_HALF_WIDTH = 6.5
 
 /**
- * A connector as drawn on the board: a straight lead of `lead` world units out
- * of each card, then a cubic between the two lead ends. The lead keeps an
- * arrowhead aligned with its side however the curve bends.
+ * A connector as drawn on the board: the curve runs between two lead points
+ * `lead` world units out of each card, so an arrowhead stays aligned with its
+ * side however the curve bends. An end with an arrowhead starts the stroke at
+ * the lead point (the arrowhead covers the rest); an end without one draws the
+ * straight anchor→lead segment, so the line still meets the card.
  */
-export function edgePath(from: Point, fromSide: EdgeSide, to: Point, toSide: EdgeSide, lead: number): { path: string; mid: Point; start: Point; end: Point } {
+export function edgePath(
+  from: Point,
+  fromSide: EdgeSide,
+  to: Point,
+  toSide: EdgeSide,
+  lead: number,
+  arrows: { from: boolean; to: boolean } = { from: false, to: true }
+): { path: string; mid: Point; start: Point; end: Point; box: Rect } {
   const n1 = sideNormal(fromSide)
   const n2 = sideNormal(toSide)
   const start = { x: from.x + n1.x * lead, y: from.y + n1.y * lead }
   const end = { x: to.x + n2.x * lead, y: to.y + n2.y * lead }
   const [c1, c2] = bezierControls(start, fromSide, end, toSide)
+  const head = arrows.from ? `M ${start.x} ${start.y}` : `M ${from.x} ${from.y} L ${start.x} ${start.y}`
+  const tail = arrows.to ? '' : ` L ${to.x} ${to.y}`
   return {
-    path: `M ${from.x} ${from.y} L ${start.x} ${start.y} C ${c1.x} ${c1.y} ${c2.x} ${c2.y} ${end.x} ${end.y} L ${to.x} ${to.y}`,
+    path: `${head} C ${c1.x} ${c1.y} ${c2.x} ${c2.y} ${end.x} ${end.y}${tail}`,
     mid: bezierMidpoint(start, fromSide, end, toSide),
     start,
-    end
+    end,
+    // A cubic stays inside its control polygon, so this box holds the whole line.
+    box: boundsOfPoints([from, start, c1, c2, end, to])
   }
+}
+
+function boundsOfPoints(points: readonly Point[]): Rect {
+  const xs = points.map((p) => p.x)
+  const ys = points.map((p) => p.y)
+  const x = Math.min(...xs)
+  const y = Math.min(...ys)
+  return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y }
 }
 
 /** The arrowhead triangle with its tip on `tip`, opening outward along `side`, scaled by `zm`. */
@@ -280,17 +310,18 @@ export function boundsOf(nodes: readonly CanvasNode[]): Rect | null {
   return { x: minX, y: minY, width: maxX - minX, height: maxY - minY }
 }
 
-/** A viewport that fits `bounds` into a `width`×`height` screen with padding. */
-export function fitView(bounds: Rect, width: number, height: number, padding = 60): Viewport {
-  if (bounds.width <= 0 || bounds.height <= 0) {
-    const zoom = 1
-    return { zoom, x: width / 2 - (bounds.x + bounds.width / 2) * zoom, y: height / 2 - (bounds.y + bounds.height / 2) * zoom }
-  }
-  const zoom = clamp(
-    Math.min((width - padding * 2) / bounds.width, (height - padding * 2) / bounds.height),
-    MIN_ZOOM,
-    1
-  )
+/**
+ * Fit margin: the bounds take up 1/1.1 of the pane, so the margin is 10% of
+ * the board on screen — it scales with what is shown instead of a fixed pixel
+ * border that is a lot on a phone-sized pane and nothing on a wall display.
+ */
+export const FIT_MARGIN = 1.1
+
+/** A viewport that fits `bounds` into a `width`×`height` pane with {@link FIT_MARGIN}, never above 100%. */
+export function fitView(bounds: Rect, width: number, height: number): Viewport {
+  const zx = bounds.width > 0 ? width / (FIT_MARGIN * bounds.width) : Infinity
+  const zy = bounds.height > 0 ? height / (FIT_MARGIN * bounds.height) : Infinity
+  const zoom = clamp(Math.min(zx, zy, 1), MIN_ZOOM, 1)
   const cx = bounds.x + bounds.width / 2
   const cy = bounds.y + bounds.height / 2
   return { zoom, x: width / 2 - cx * zoom, y: height / 2 - cy * zoom }
@@ -300,7 +331,23 @@ export function snap(value: number, grid: number): number {
   return grid > 0 ? Math.round(value / grid) * grid : value
 }
 
-/** A world-space alignment guide segment drawn while object-snapping a drag. */
+/**
+ * How close, in screen pixels, an edge must come to snap — object snap, resize
+ * snap and the connection target all use it. In world units it is
+ * {@link snapDistance}.
+ */
+export const SNAP_SCREEN_PX = 15
+
+/** {@link SNAP_SCREEN_PX} in world units at `zoom`, rounded up. */
+export function snapDistance(zoom: number): number {
+  return Math.ceil(SNAP_SCREEN_PX / zoom)
+}
+
+/**
+ * An alignment guide drawn while snapping: the two matched points (the moving
+ * rect's and the target's, both on the snapped line), marked with dots and
+ * joined by a thin line.
+ */
 export interface SnapGuide {
   orientation: 'v' | 'h'
   x1: number
@@ -316,65 +363,99 @@ export interface ObjectSnap {
   guides: SnapGuide[]
 }
 
+/** The lines a rect offers to snapping on one axis: its start, centre and end. */
+function axisLines(r: Rect, axis: 'x' | 'y'): number[] {
+  return axis === 'x' ? [r.x, r.x + r.width / 2, r.x + r.width] : [r.y, r.y + r.height / 2, r.y + r.height]
+}
+
 /**
- * "Snap to objects": nudge a dragged rect so one of its
- * left/center/right (and top/center/bottom) edges aligns with the matching edge
- * of a nearby other rect, within `threshold` world units. Returns the smallest
- * such nudge per axis (0 when nothing is close) and a guide segment spanning the
- * dragged + matched rect for each snapped axis. Pure — unit-tested.
+ * The guide joining a moving rect to the target it snapped to along `line`:
+ * between their facing edges when they are apart, between their centres when
+ * they overlap on the other axis.
  */
-export function snapToObjects(dragged: Rect, others: readonly Rect[], threshold: number): ObjectSnap {
-  const xAnchors = [dragged.x, dragged.x + dragged.width / 2, dragged.x + dragged.width]
-  const yAnchors = [dragged.y, dragged.y + dragged.height / 2, dragged.y + dragged.height]
-  let bestX: { delta: number; line: number; other: Rect } | null = null
-  let bestY: { delta: number; line: number; other: Rect } | null = null
-  for (const o of others) {
-    const xLines = [o.x, o.x + o.width / 2, o.x + o.width]
-    const yLines = [o.y, o.y + o.height / 2, o.y + o.height]
-    for (const a of xAnchors)
-      for (const line of xLines) {
-        const delta = line - a
-        if (Math.abs(delta) <= threshold && (!bestX || Math.abs(delta) < Math.abs(bestX.delta))) bestX = { delta, line, other: o }
+function guideBetween(orientation: 'v' | 'h', line: number, moving: Rect, target: Rect): SnapGuide {
+  const lo = (r: Rect): number => orientation === 'v' ? r.y : r.x
+  const size = (r: Rect): number => orientation === 'v' ? r.height : r.width
+  const a0 = lo(moving)
+  const a1 = a0 + size(moving)
+  const b0 = lo(target)
+  const b1 = b0 + size(target)
+  const [p, q] = b0 >= a1 ? [a1, b0] : b1 <= a0 ? [a0, b1] : [a0 + size(moving) / 2, b0 + size(target) / 2]
+  return orientation === 'v' ? { orientation, x1: line, y1: p, x2: line, y2: q } : { orientation, x1: p, y1: line, x2: q, y2: line }
+}
+
+/**
+ * "Snap to objects": nudge the moving set so that one start/centre/end line of
+ * any moving rect lands on the matching line of a target, within `threshold`
+ * world units. The smallest nudge per axis wins (0 when nothing is close);
+ * every source/target pair that ends up aligned on the snapped line gets a
+ * guide. Pure — unit-tested.
+ */
+export function snapToObjects(moving: Rect | readonly Rect[], targets: readonly Rect[], threshold: number): ObjectSnap {
+  const sources = Array.isArray(moving) ? moving as readonly Rect[] : [moving as Rect]
+  const best = { x: null as { delta: number; line: number } | null, y: null as { delta: number; line: number } | null }
+  for (const axis of ['x', 'y'] as const) {
+    for (const source of sources) {
+      const anchors = axisLines(source, axis)
+      for (const target of targets) {
+        for (const line of axisLines(target, axis)) {
+          for (const a of anchors) {
+            const delta = line - a
+            const current = best[axis]
+            if (Math.abs(delta) <= threshold && (!current || Math.abs(delta) < Math.abs(current.delta))) best[axis] = { delta, line }
+          }
+        }
       }
-    for (const a of yAnchors)
-      for (const line of yLines) {
-        const delta = line - a
-        if (Math.abs(delta) <= threshold && (!bestY || Math.abs(delta) < Math.abs(bestY.delta))) bestY = { delta, line, other: o }
-      }
+    }
   }
-  const dx = bestX ? bestX.delta : 0
-  const dy = bestY ? bestY.delta : 0
-  const snapped = { x: dragged.x + dx, y: dragged.y + dy, width: dragged.width, height: dragged.height }
+  const dx = best.x ? best.x.delta : 0
+  const dy = best.y ? best.y.delta : 0
   const guides: SnapGuide[] = []
-  if (bestX) {
-    const o = bestX.other
-    guides.push({
-      orientation: 'v',
-      x1: bestX.line,
-      y1: Math.min(snapped.y, o.y),
-      x2: bestX.line,
-      y2: Math.max(snapped.y + snapped.height, o.y + o.height)
-    })
-  }
-  if (bestY) {
-    const o = bestY.other
-    guides.push({
-      orientation: 'h',
-      x1: Math.min(snapped.x, o.x),
-      y1: bestY.line,
-      x2: Math.max(snapped.x + snapped.width, o.x + o.width),
-      y2: bestY.line
-    })
+  const moved = sources.map((r) => ({ x: r.x + dx, y: r.y + dy, width: r.width, height: r.height }))
+  const near = (a: number, b: number): boolean => Math.abs(a - b) < 1e-6
+  for (const axis of ['x', 'y'] as const) {
+    const hit = best[axis]
+    if (!hit) continue
+    const lineAt = hit.line
+    let added: SnapGuide | null = null
+    for (const target of targets) {
+      if (!axisLines(target, axis).some((l) => near(l, lineAt))) continue
+      for (const source of moved) {
+        if (!axisLines(source, axis).some((l) => near(l, lineAt))) continue
+        const guide = guideBetween(axis === 'x' ? 'v' : 'h', lineAt, source, target)
+        const length = Math.abs(guide.x2 - guide.x1) + Math.abs(guide.y2 - guide.y1)
+        if (!added || length < Math.abs(added.x2 - added.x1) + Math.abs(added.y2 - added.y1)) added = guide
+      }
+    }
+    if (added) guides.push(added)
   }
   return { dx, dy, guides }
+}
+
+/**
+ * Grid snap for a moving set: shift the whole set so its bounding box's
+ * top-left lands on the grid, on each axis that moved and that object snap did
+ * not already take. Rounding every card separately would collapse the
+ * selection's own off-grid offsets.
+ */
+export function gridSnapSet(start: Rect, dx: number, dy: number, grid: number, axes: { x: boolean; y: boolean } = { x: true, y: true }): { dx: number; dy: number } {
+  return {
+    dx: axes.x && dx !== 0 && grid > 0 ? snap(start.x + dx, grid) - start.x : dx,
+    dy: axes.y && dy !== 0 && grid > 0 ? snap(start.y + dy, grid) - start.y : dy
+  }
 }
 
 /** All 8 resize-handle directions (corners + edge midpoints). */
 export const RESIZE_HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] as const
 export type ResizeHandle = (typeof RESIZE_HANDLES)[number]
 
-/** Apply a resize-handle drag (`dx`/`dy` in world units) to a starting rect. */
-export function resizeRect(start: Rect, handle: ResizeHandle, dx: number, dy: number, min: number, keepAspectRatio = false): Rect {
+/**
+ * Apply a resize-handle drag (`dx`/`dy` in world units) to a starting rect.
+ * `keepAspectRatio` is `true` to hold the start rect's ratio or a number to
+ * hold that width/height ratio (a picture's natural shape); a side handle then
+ * grows the other axis about its centre. The opposite edge never moves.
+ */
+export function resizeRect(start: Rect, handle: ResizeHandle, dx: number, dy: number, min: number, keepAspectRatio: boolean | number = false): Rect {
   let { x, y, width, height } = start
   if (handle.includes('e')) width = start.width + dx
   if (handle.includes('s')) height = start.height + dy
@@ -386,17 +467,16 @@ export function resizeRect(start: Rect, handle: ResizeHandle, dx: number, dy: nu
     height = start.height - dy
     y = start.y + dy
   }
-  if (keepAspectRatio && start.width > 0 && start.height > 0) {
+  const ratio = typeof keepAspectRatio === 'number' ? keepAspectRatio : keepAspectRatio && start.width > 0 && start.height > 0 ? start.width / start.height : 0
+  if (ratio > 0 && Number.isFinite(ratio)) {
     const horizontal = handle.includes('e') || handle.includes('w')
     const vertical = handle.includes('n') || handle.includes('s')
-    const sx = width / start.width
-    const sy = height / start.height
-    const scale = Math.max(min / start.width, min / start.height,
-      horizontal && vertical ? Math.abs(sx - 1) >= Math.abs(sy - 1) ? sx : sy : horizontal ? sx : sy)
-    width = start.width * scale
-    height = start.height * scale
-    x = handle.includes('w') ? start.x + start.width - width : !horizontal ? start.x + (start.width - width) / 2 : start.x
-    y = handle.includes('n') ? start.y + start.height - height : !vertical ? start.y + (start.height - height) / 2 : start.y
+    const byWidth = horizontal && (!vertical || Math.abs(width / start.width - 1) >= Math.abs(height / start.height - 1))
+    const w = Math.max(byWidth ? width : height * ratio, min, min * ratio)
+    const h = w / ratio
+    x = handle.includes('w') ? start.x + start.width - w : !horizontal ? start.x + (start.width - w) / 2 : start.x
+    y = handle.includes('n') ? start.y + start.height - h : !vertical ? start.y + (start.height - h) / 2 : start.y
+    return { x, y, width: w, height: h }
   }
   // Clamp to a minimum, holding the opposite edge fixed.
   if (width < min) {
@@ -408,4 +488,311 @@ export function resizeRect(start: Rect, handle: ResizeHandle, dx: number, dy: nu
     height = min
   }
   return { x, y, width, height }
+}
+
+/**
+ * A resize with snapping: each moving edge snaps to the nearest start/centre/end
+ * line of a target within `threshold`, else (when `grid` > 0) to the grid; then
+ * the minimum size and any aspect lock apply. Guides are returned for edges
+ * that stay on a target line.
+ */
+export function snapResize(
+  start: Rect,
+  handle: ResizeHandle,
+  dx: number,
+  dy: number,
+  options: { min: number; targets: readonly Rect[]; threshold: number; grid: number; keepAspectRatio?: boolean | number }
+): { rect: Rect; guides: SnapGuide[] } {
+  const { targets, threshold, grid } = options
+  const snapEdge = (value: number, axis: 'x' | 'y'): { value: number; target: Rect | null } => {
+    let best: { value: number; target: Rect } | null = null
+    for (const target of targets)
+      for (const line of axisLines(target, axis))
+        if (Math.abs(line - value) <= threshold && (!best || Math.abs(line - value) < Math.abs(best.value - value))) best = { value: line, target }
+    if (best) return best
+    return { value: grid > 0 ? snap(value, grid) : value, target: null }
+  }
+  let sdx = dx
+  let sdy = dy
+  const hits: { orientation: 'v' | 'h'; line: number; target: Rect }[] = []
+  const edge = (raw: number, axis: 'x' | 'y'): number => {
+    const res = snapEdge(raw, axis)
+    if (res.target) hits.push({ orientation: axis === 'x' ? 'v' : 'h', line: res.value, target: res.target })
+    return res.value - raw
+  }
+  if (handle.includes('e')) sdx += edge(start.x + start.width + dx, 'x')
+  else if (handle.includes('w')) sdx += edge(start.x + dx, 'x')
+  if (handle.includes('s')) sdy += edge(start.y + start.height + dy, 'y')
+  else if (handle.includes('n')) sdy += edge(start.y + dy, 'y')
+  const rect = resizeRect(start, handle, sdx, sdy, options.min, options.keepAspectRatio ?? false)
+  const guides = hits
+    .filter((hit) => axisLines(rect, hit.orientation === 'v' ? 'x' : 'y').some((l) => Math.abs(l - hit.line) < 1e-6))
+    .map((hit) => guideBetween(hit.orientation, hit.line, rect, hit.target))
+  return { rect, guides }
+}
+
+// ── Centre-space view ───────────────────────────────────────────────────────
+
+/**
+ * The viewport the way JSON Canvas editors usually keep it: the world point at
+ * the centre of the pane plus the log2 zoom. Size-independent, so it is what
+ * gets persisted and what animations ease in.
+ */
+export interface CenterView {
+  x: number
+  y: number
+  zoom: number
+}
+
+export function toCenterView(v: Viewport, width: number, height: number): CenterView {
+  return { x: (width / 2 - v.x) / v.zoom, y: (height / 2 - v.y) / v.zoom, zoom: Math.log2(v.zoom) }
+}
+
+export function fromCenterView(c: CenterView, width: number, height: number): Viewport {
+  const zoom = 2 ** clamp(c.zoom, MIN_ZOOM_LOG2, MAX_ZOOM_LOG2)
+  return { zoom, x: width / 2 - c.x * zoom, y: height / 2 - c.y * zoom }
+}
+
+// ── Viewport animation ──────────────────────────────────────────────────────
+
+/** Share of the remaining gap an animated viewport keeps per millisecond (about 15% closes per 10 ms). */
+export const VIEWPORT_EASE_KEEP = 0.984
+/** Log2-zoom gap below which an animation snaps to its target. Awaiting live measurement. */
+export const VIEWPORT_ZOOM_EPSILON = 0.001
+/** Screen-pixel gap below which an animation snaps to its target. */
+export const VIEWPORT_PAN_EPSILON = 0.5
+
+/**
+ * One frame of an eased viewport move, `dt` milliseconds long. Easing runs in
+ * centre space and log2 zoom, so a zoom does not swing the board sideways and
+ * every octave takes the same time. `done` once the gap is below the epsilons,
+ * and then the result is exactly `target`.
+ */
+export function stepViewport(current: Viewport, target: Viewport, dt: number, width: number, height: number): { viewport: Viewport; done: boolean } {
+  const c = toCenterView(current, width, height)
+  const t = toCenterView(target, width, height)
+  const keep = VIEWPORT_EASE_KEEP ** Math.max(0, dt)
+  const next = { x: t.x + (c.x - t.x) * keep, y: t.y + (c.y - t.y) * keep, zoom: t.zoom + (c.zoom - t.zoom) * keep }
+  const scale = 2 ** next.zoom
+  const done =
+    Math.abs(next.zoom - t.zoom) < VIEWPORT_ZOOM_EPSILON &&
+    Math.abs(next.x - t.x) * scale < VIEWPORT_PAN_EPSILON &&
+    Math.abs(next.y - t.y) * scale < VIEWPORT_PAN_EPSILON
+  return done ? { viewport: target, done } : { viewport: fromCenterView(next, width, height), done }
+}
+
+/**
+ * A classic mouse wheel, as opposed to a trackpad: no horizontal delta and a
+ * legacy `wheelDeltaY` that is a whole multiple of 120 and not the −3× of
+ * `deltaY` that trackpads report. Only a mouse wheel animates its zoom.
+ */
+export function isMouseWheel(e: { deltaX: number; deltaY: number; wheelDeltaY?: number }): boolean {
+  const legacy = e.wheelDeltaY
+  if (e.deltaX !== 0 || typeof legacy !== 'number' || legacy === 0) return false
+  return Number.isInteger(legacy) && legacy % 120 === 0 && legacy !== -3 * e.deltaY
+}
+
+// ── Pan into view, nudge, auto-pan ──────────────────────────────────────────
+
+/**
+ * The smallest pan that brings `bounds` plus `pad` world units fully into the
+ * pane, or a fit when it is larger than the pane. Returns `v` itself when the
+ * bounds are already visible.
+ */
+export function panIntoView(v: Viewport, bounds: Rect, width: number, height: number, pad: number): Viewport {
+  const left = (bounds.x - pad) * v.zoom + v.x
+  const top = (bounds.y - pad) * v.zoom + v.y
+  const right = (bounds.x + bounds.width + pad) * v.zoom + v.x
+  const bottom = (bounds.y + bounds.height + pad) * v.zoom + v.y
+  if (right - left > width || bottom - top > height) return fitView(bounds, width, height)
+  const dx = left < 0 ? -left : right > width ? width - right : 0
+  const dy = top < 0 ? -top : bottom > height ? height - bottom : 0
+  return dx === 0 && dy === 0 ? v : panBy(v, dx, dy)
+}
+
+export type NudgeDirection = 'left' | 'right' | 'up' | 'down'
+
+/**
+ * The world delta of one arrow-key nudge: a grid step (five with Shift). With
+ * grid snap on and the selection off the grid, the first press aligns to the
+ * grid instead — back to the line behind for left/up, on to the next line for
+ * right/down.
+ */
+export function nudgeDelta(bounds: Rect, direction: NudgeDirection, grid: number, big: boolean, alignToGrid: boolean): Point {
+  const horizontal = direction === 'left' || direction === 'right'
+  const sign = direction === 'left' || direction === 'up' ? -1 : 1
+  let d = sign * grid * (big ? 5 : 1)
+  if (alignToGrid && grid > 0) {
+    const pos = horizontal ? bounds.x : bounds.y
+    const off = pos - Math.floor(pos / grid) * grid
+    if (off > 1e-6 && grid - off > 1e-6) d = sign < 0 ? -off : grid - off
+  }
+  return horizontal ? { x: d, y: 0 } : { x: 0, y: d }
+}
+
+/** Auto-pan: the edge zone inset, the overshoot clamp (screen px) and the speed per tick. */
+export const AUTO_PAN_INSET = 30
+export const AUTO_PAN_MAX = 40
+export const AUTO_PAN_FACTOR = 0.5
+export const AUTO_PAN_INTERVAL_MS = 1000 / 60
+
+/**
+ * How far the board scrolls per auto-pan tick, in world units, while a gesture
+ * holds the pointer within {@link AUTO_PAN_INSET} of the pane edge (or past
+ * it): the overshoot, clamped to {@link AUTO_PAN_MAX}, times
+ * `0.5 / sqrt(scale)`. Null when the pointer is inside the zone.
+ */
+export function autoPanDelta(px: number, py: number, pane: { width: number; height: number }, zoom: number): Point | null {
+  const over = (value: number, size: number): number => {
+    const lo = AUTO_PAN_INSET
+    const hi = size - AUTO_PAN_INSET
+    return clamp(value < lo ? value - lo : value > hi ? value - hi : 0, -AUTO_PAN_MAX, AUTO_PAN_MAX)
+  }
+  const ox = over(px, pane.width)
+  const oy = over(py, pane.height)
+  if (ox === 0 && oy === 0) return null
+  const k = AUTO_PAN_FACTOR / Math.sqrt(zoom)
+  return { x: ox * k, y: oy * k }
+}
+
+// ── Hit testing, marquee, connection target ─────────────────────────────────
+
+/** Euclidean distance from a point to a rect (0 inside). */
+export function distanceToRect(p: Point, r: Rect): number {
+  const dx = Math.max(r.x - p.x, 0, p.x - (r.x + r.width))
+  const dy = Math.max(r.y - p.y, 0, p.y - (r.y + r.height))
+  return Math.hypot(dx, dy)
+}
+
+/**
+ * Stacking order as drawn: a group sits at `−round(width·height)`, so a larger
+ * group is always behind a smaller one and every group is behind every card,
+ * whatever the array order. Cards keep their array order.
+ */
+export function groupZIndex(node: { width: number; height: number }): number {
+  return -Math.round(node.width * node.height)
+}
+
+/** Draw order key: cards by array index above every group, groups by area. */
+function drawOrder(node: CanvasNode, index: number): number {
+  return node.type === 'group' ? groupZIndex(node) : index
+}
+
+/** Screen-pixel slack {@link hitTestNode} allows around a card. */
+export const HIT_TOLERANCE_PX = 8
+
+/** The topmost node (as drawn) within `8 / zoom` world units of `p`, or null. */
+export function hitTestNode(nodes: readonly CanvasNode[], p: Point, zoom: number): CanvasNode | null {
+  const tolerance = HIT_TOLERANCE_PX / zoom
+  let best: { node: CanvasNode; order: number } | null = null
+  nodes.forEach((node, index) => {
+    if (distanceToRect(p, node) > tolerance) return
+    const order = drawOrder(node, index)
+    if (!best || order >= best.order) best = { node, order }
+  })
+  return (best as { node: CanvasNode } | null)?.node ?? null
+}
+
+/** The smallest node containing `p` (cards before groups), or null — what smart zoom zooms to. */
+export function smallestNodeAt(nodes: readonly CanvasNode[], p: Point): CanvasNode | null {
+  let best: CanvasNode | null = null
+  for (const node of nodes) {
+    if (!pointInRect(p.x, p.y, node)) continue
+    if (!best || node.width * node.height < best.width * best.height) best = node
+  }
+  return best
+}
+
+/** Marquee hits: cards it touches, groups only when they are fully inside it. */
+export function marqueeHits(nodes: readonly CanvasNode[], rect: Rect): string[] {
+  return nodes.filter((n) => n.type === 'group' ? rectContains(rect, n) : rectsIntersect(rect, n)).map((n) => n.id)
+}
+
+/** A Shift-marquee toggles: the starting selection XOR the hits. */
+export function toggleSelection(start: ReadonlySet<string>, hits: readonly string[]): Set<string> {
+  const out = new Set(start)
+  for (const id of hits) if (start.has(id)) out.delete(id)
+  else out.add(id)
+  return out
+}
+
+/** The side of `r` nearest to `p` (ties: top, right, bottom, left). */
+export function nearestSide(r: Rect, p: Point): EdgeSide {
+  const cx = clamp(p.x, r.x, r.x + r.width)
+  const cy = clamp(p.y, r.y, r.y + r.height)
+  const sides: [EdgeSide, number][] = [
+    ['top', Math.hypot(p.x - cx, p.y - r.y)],
+    ['right', Math.hypot(p.x - (r.x + r.width), p.y - cy)],
+    ['bottom', Math.hypot(p.x - cx, p.y - (r.y + r.height))],
+    ['left', Math.hypot(p.x - r.x, p.y - cy)]
+  ]
+  let best = sides[0]
+  for (const side of sides) if (side[1] < best[1]) best = side
+  return best[0]
+}
+
+/**
+ * Where a dragged connection lands: the nearest card within `threshold` world
+ * units of the pointer (inside counts as 0, ties go to the topmost), else the
+ * nearest group, and the side of it nearest the pointer — so the edge snaps to
+ * a side before the pointer reaches the card.
+ */
+export function connectTarget(
+  nodes: readonly CanvasNode[],
+  p: Point,
+  threshold: number,
+  exclude: (node: CanvasNode) => boolean = () => false
+): { node: CanvasNode; side: EdgeSide } | null {
+  let card: { node: CanvasNode; d: number } | null = null
+  let group: { node: CanvasNode; d: number } | null = null
+  for (const node of nodes) {
+    if (exclude(node)) continue
+    const d = distanceToRect(p, node)
+    if (d > threshold) continue
+    if (node.type === 'group') {
+      if (!group || d < group.d || (d === group.d && node.width * node.height < group.node.width * group.node.height)) group = { node, d }
+    } else if (!card || d <= card.d) card = { node, d }
+  }
+  const hit = card ?? group
+  return hit ? { node: hit.node, side: nearestSide(hit.node, p) } : null
+}
+
+/** Top-left of a card of `size` whose `side` midpoint sits on `p` — a card made from a dropped connection. */
+export function rectWithSideAt(p: Point, side: EdgeSide, size: { width: number; height: number }): Rect {
+  switch (side) {
+    case 'top': return { x: p.x - size.width / 2, y: p.y, ...size }
+    case 'bottom': return { x: p.x - size.width / 2, y: p.y - size.height, ...size }
+    case 'left': return { x: p.x, y: p.y - size.height / 2, ...size }
+    case 'right':
+    default: return { x: p.x - size.width, y: p.y - size.height / 2, ...size }
+  }
+}
+
+/** The side opposite `side`. */
+export function oppositeSide(side: EdgeSide): EdgeSide {
+  return side === 'top' ? 'bottom' : side === 'bottom' ? 'top' : side === 'left' ? 'right' : 'left'
+}
+
+// ── Dropping files, fitting text ────────────────────────────────────────────
+
+/** Several dropped files are laid out in rows of ten, one 400-unit card plus a 45-unit gap apart. */
+export const DROP_GRID_COLUMNS = 10
+export const DROP_GRID_STEP = 445
+
+/** Top-left of the `index`-th card when dropping several files at `origin`. */
+export function dropGridPosition(index: number, origin: Point): Point {
+  return { x: origin.x + (index % DROP_GRID_COLUMNS) * DROP_GRID_STEP, y: origin.y + Math.floor(index / DROP_GRID_COLUMNS) * DROP_GRID_STEP }
+}
+
+/** The smallest whole width in `[lo, hi]` for which `fits` holds (`hi` when none smaller does). */
+export function smallestFittingWidth(lo: number, hi: number, fits: (width: number) => boolean): number {
+  let a = Math.ceil(lo)
+  let b = Math.floor(hi)
+  if (b <= a) return Math.max(a, b)
+  while (a < b) {
+    const mid = Math.floor((a + b) / 2)
+    if (fits(mid)) b = mid
+    else a = mid + 1
+  }
+  return a
 }

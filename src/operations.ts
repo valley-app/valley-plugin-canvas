@@ -1,4 +1,4 @@
-import { addNode, addEdge, createTextNode, createFileNode, createLinkNode, createGroupNode, duplicateNodes, genId, removeNodes, removeEdges, reorderNodes, updateNode, type CanvasData, type CanvasNode, type CanvasEdge } from './canvasModel'
+import { addNode, addEdge, createTextNode, createFileNode, createLinkNode, createGroupNode, duplicateNodes, genId, removeNodes, removeEdges, reorderNodes, updateNode, type CanvasData, type CanvasNode, type CanvasEdge, DEFAULT_GROUP_WIDTH, DEFAULT_GROUP_HEIGHT } from './canvasModel'
 import { boundsOf, gridSpacing, type Rect } from './geometry'
 import { isAllowedExternalUrl, normalizeRelPathOpt } from '@valley/plugin-sdk/paths'
 
@@ -55,7 +55,7 @@ export function applyCanvasOperation(data: CanvasData, raw: unknown): CanvasData
       const { id: requestedId, type: _kind, ...rawValues } = node
       const values = checkFields(rawValues, fieldsForNode(kind))
       if (typeof values.x !== 'number' || typeof values.y !== 'number') throw new Error('Expected card coordinates.')
-      const created = kind === 'text' ? createTextNode(values.x, values.y, typeof values.text === 'string' ? values.text : '') : kind === 'file' ? createFileNode(values.x, values.y, requiredString(values.file)) : kind === 'link' ? createLinkNode(values.x, values.y, requiredString(values.url)) : kind === 'group' ? createGroupNode(values.x, values.y, Number(values.width ?? 400), Number(values.height ?? 300), typeof values.label === 'string' ? values.label : undefined) : null
+      const created = kind === 'text' ? createTextNode(values.x, values.y, typeof values.text === 'string' ? values.text : '') : kind === 'file' ? createFileNode(values.x, values.y, requiredString(values.file)) : kind === 'link' ? createLinkNode(values.x, values.y, requiredString(values.url)) : kind === 'group' ? createGroupNode(values.x, values.y, Number(values.width ?? DEFAULT_GROUP_WIDTH), Number(values.height ?? DEFAULT_GROUP_HEIGHT), typeof values.label === 'string' ? values.label : undefined) : null
       if (!created) throw new Error('Unsupported canvas card type.')
       const next = { ...created, ...values, ...(requestedId === undefined ? {} : { id: requiredString(requestedId) }) } as CanvasNode
       if (data.nodes.some((entry) => entry.id === next.id)) throw new Error('The canvas card id already exists.')

@@ -14,6 +14,7 @@
  * the editor cannot use is kept verbatim so a save never drops another tool's data.
  */
 import { paletteCssContrast, paletteCssValue, paletteRef } from '@valley/plugin-sdk/palette'
+import { chooseSide } from './geometry'
 
 export type CanvasColor = string // a preset "1".."6" or a "#rrggbb" hex
 
@@ -138,7 +139,28 @@ export const DEFAULT_TEXT_HEIGHT = 60
 export const DEFAULT_FILE_WIDTH = 400
 export const DEFAULT_FILE_HEIGHT = 400
 export const DEFAULT_LINK_WIDTH = 400
-export const DEFAULT_LINK_HEIGHT = 300
+export const DEFAULT_LINK_HEIGHT = 400
+export const DEFAULT_GROUP_WIDTH = 400
+export const DEFAULT_GROUP_HEIGHT = 400
+/** A link to a video page opens at 16:9. */
+export const DEFAULT_VIDEO_LINK_WIDTH = 640
+export const DEFAULT_VIDEO_LINK_HEIGHT = 360
+
+const VIDEO_HOSTS = /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com|vimeo\.com)$/i
+
+/** True for a URL of a video page (YouTube or Vimeo), which gets a 16:9 card. */
+export function isVideoUrl(url: string): boolean {
+  try {
+    return VIDEO_HOSTS.test(new URL(url).hostname)
+  } catch {
+    return false
+  }
+}
+
+/** The default size of a link card for `url`. */
+export function linkSize(url: string): { width: number; height: number } {
+  return isVideoUrl(url) ? { width: DEFAULT_VIDEO_LINK_WIDTH, height: DEFAULT_VIDEO_LINK_HEIGHT } : { width: DEFAULT_LINK_WIDTH, height: DEFAULT_LINK_HEIGHT }
+}
 
 const NODE_TYPES: readonly CanvasNodeType[] = ['text', 'file', 'link', 'group']
 const EDGE_ENDS: readonly EdgeEnd[] = ['none', 'arrow']
@@ -351,16 +373,80 @@ export function sliceSubpath(markdown: string, subpath: string | undefined): str
 // ── Node factories ──────────────────────────────────────────────────────────
 
 export function createTextNode(x: number, y: number, text = '', width = DEFAULT_TEXT_WIDTH, height = DEFAULT_TEXT_HEIGHT): TextNode {
-  return { id: genId(), type: 'text', x, y, width, height, text }
+  return { id: genId(), x, y, width, height, type: 'text', text }
 }
 export function createFileNode(x: number, y: number, file: string, width = DEFAULT_FILE_WIDTH, height = DEFAULT_FILE_HEIGHT, subpath?: string): FileNode {
-  return { id: genId(), type: 'file', x, y, width, height, file, ...(subpath ? { subpath } : {}) }
+  return { id: genId(), x, y, width, height, type: 'file', file, ...(subpath ? { subpath } : {}) }
 }
-export function createLinkNode(x: number, y: number, url: string, width = DEFAULT_LINK_WIDTH, height = DEFAULT_LINK_HEIGHT): LinkNode {
-  return { id: genId(), type: 'link', x, y, width, height, url }
+export function createLinkNode(x: number, y: number, url: string, width = linkSize(url).width, height = linkSize(url).height): LinkNode {
+  return { id: genId(), x, y, width, height, type: 'link', url }
 }
-export function createGroupNode(x: number, y: number, width: number, height: number, label?: string): GroupNode {
-  return { id: genId(), type: 'group', x, y, width, height, ...(label ? { label } : {}) }
+export function createGroupNode(x: number, y: number, width = DEFAULT_GROUP_WIDTH, height = DEFAULT_GROUP_HEIGHT, label?: string): GroupNode {
+  return { id: genId(), x, y, width, height, type: 'group', ...(label ? { label } : {}) }
+}
+
+// ── Normal form on write ────────────────────────────────────────────────────
+
+const NODE_TYPE_FIELDS: Record<CanvasNodeType, readonly string[]> = {
+  text: ['text'],
+  file: ['file', 'subpath'],
+  link: ['url'],
+  group: ['label', 'background', 'backgroundStyle']
+}
+const NODE_KNOWN = new Set(['id', 'x', 'y', 'width', 'height', 'color', 'type'])
+const EDGE_ORDER = ['id', 'fromNode', 'fromSide', 'toNode', 'toSide', 'fromEnd', 'toEnd', 'color', 'label'] as const
+
+/**
+ * A node in the shape JSON Canvas editors write: fields this editor does not
+ * know first (kept, never dropped), then `id, x, y, width, height, color?,
+ * type` and the type's own fields; position and size rounded to whole units.
+ */
+export function normalizeNode(node: CanvasNode): CanvasNode {
+  const own = new Set(NODE_TYPE_FIELDS[node.type] ?? [])
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(node)) if (!NODE_KNOWN.has(key) && !own.has(key)) out[key] = value
+  out.id = node.id
+  out.x = Math.round(node.x)
+  out.y = Math.round(node.y)
+  out.width = Math.round(node.width)
+  out.height = Math.round(node.height)
+  if (node.color !== undefined) out.color = node.color
+  out.type = node.type
+  for (const key of own) if (node[key] !== undefined) out[key] = node[key]
+  return sameShape(node, out) ? node : out as CanvasNode
+}
+
+/** True when `out` has exactly `input`'s keys, in order, with the same values: the input can be kept as is. */
+function sameShape(input: object, out: Record<string, unknown>): boolean {
+  const a = Object.keys(input)
+  const b = Object.keys(out)
+  return a.length === b.length && a.every((key, i) => key === b[i] && (input as Record<string, unknown>)[key] === out[key])
+}
+
+/**
+ * An edge in written shape: unknown fields first, then `id, fromNode,
+ * fromSide, toNode, toSide, fromEnd?, toEnd?, color?, label?`. Both sides are
+ * always written; a missing or unreadable side is filled with the side facing
+ * the other card (when both cards exist).
+ */
+export function normalizeEdge(edge: CanvasEdge, nodes: ReadonlyMap<string, CanvasNode>): CanvasEdge {
+  const from = nodes.get(edge.fromNode)
+  const to = nodes.get(edge.toNode)
+  const fromSide = validSide(edge.fromSide) ?? (from && to ? chooseSide(from, to) : edge.fromSide)
+  const toSide = validSide(edge.toSide) ?? (from && to ? chooseSide(to, from) : edge.toSide)
+  const known = new Set<string>(EDGE_ORDER)
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(edge)) if (!known.has(key)) out[key] = value
+  const filled: Record<string, unknown> = { ...edge, fromSide, toSide }
+  for (const key of EDGE_ORDER) if (filled[key] !== undefined) out[key] = filled[key]
+  return sameShape(edge, out) ? edge : out as CanvasEdge
+}
+
+/** The whole board in written shape ({@link normalizeNode}, {@link normalizeEdge}); applied to every editor write. */
+export function normalizeCanvas(data: CanvasData): CanvasData {
+  const nodes = data.nodes.map(normalizeNode)
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  return { ...data, nodes, edges: data.edges.map((e) => normalizeEdge(e, byId)) }
 }
 
 // ── Immutable mutation helpers ──────────────────────────────────────────────
@@ -418,7 +504,7 @@ export function setNodePositions(
     ...data,
     nodes: data.nodes.map((n) => {
       const p = positions.get(n.id)
-      return p ? { ...n, x: p.x, y: p.y } : n
+      return p ? { ...n, x: Math.round(p.x), y: Math.round(p.y) } : n
     })
   }
 }
@@ -428,7 +514,8 @@ export function setNodeRect(
   id: string,
   rect: { x: number; y: number; width: number; height: number }
 ): CanvasData {
-  return { ...data, nodes: data.nodes.map((n) => (n.id === id ? { ...n, ...rect } : n)) }
+  const rounded = { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) }
+  return { ...data, nodes: data.nodes.map((n) => (n.id === id ? { ...n, ...rounded } : n)) }
 }
 
 export function updateNode(data: CanvasData, id: string, patch: Partial<CanvasNode>): CanvasData {
@@ -439,24 +526,39 @@ export function setNodeText(data: CanvasData, id: string, text: string): CanvasD
   return updateNode(data, id, { text } as Partial<TextNode>)
 }
 
-/** Duplicate nodes with fresh ids, offset so the copies are visibly distinct. */
+/**
+ * Duplicate nodes with fresh ids, offset so the copies are visibly distinct;
+ * edges between two copied nodes are copied too. `idCache` (original id → copy
+ * id, edges keyed `edge:<id>`) keeps the copy ids stable across repeated calls,
+ * so a copy toggled away and back mid-drag is the same card.
+ */
 export function duplicateNodes(
   data: CanvasData,
   ids: ReadonlySet<string>,
-  offset = 32
-): { data: CanvasData; ids: Set<string> } {
+  offset = 32,
+  idCache?: Map<string, string>
+): { data: CanvasData; ids: Set<string>; mapping: Map<string, string> } {
+  const idFor = (key: string): string => {
+    if (!idCache) return genId()
+    let id = idCache.get(key)
+    if (!id) { id = genId(); idCache.set(key, id) }
+    return id
+  }
   const copies: CanvasNode[] = []
   const made = new Set<string>()
   const mapping = new Map<string, string>()
   for (const n of data.nodes) {
     if (!ids.has(n.id)) continue
-    const id = genId()
+    const id = idFor(n.id)
     made.add(id)
     mapping.set(n.id, id)
     copies.push({ ...n, id, x: n.x + offset, y: n.y + offset } as CanvasNode)
   }
-  if (copies.length === 0) return { data, ids: made }
-  return { data: { ...data, nodes: [...data.nodes, ...copies], edges: [...data.edges, ...data.edges.filter((edge) => mapping.has(edge.fromNode) && mapping.has(edge.toNode)).map((edge) => ({ ...edge, id: genId(), fromNode: mapping.get(edge.fromNode)!, toNode: mapping.get(edge.toNode)! }))] }, ids: made }
+  if (copies.length === 0) return { data, ids: made, mapping }
+  const edges = data.edges
+    .filter((edge) => mapping.has(edge.fromNode) && mapping.has(edge.toNode))
+    .map((edge) => ({ ...edge, id: idFor(`edge:${edge.id}`), fromNode: mapping.get(edge.fromNode)!, toNode: mapping.get(edge.toNode)! }))
+  return { data: { ...data, nodes: [...data.nodes, ...copies], edges: [...data.edges, ...edges] }, ids: made, mapping }
 }
 
 /** Apply a color (or clear it with `undefined`) to many nodes at once. */

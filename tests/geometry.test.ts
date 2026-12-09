@@ -26,6 +26,31 @@ import {
   zoomBy,
   zoomMultiplier,
   zoomAt,
+  autoPanDelta,
+  connectTarget,
+  distanceToRect,
+  dropGridPosition,
+  edgePath,
+  fromCenterView,
+  gridSnapSet,
+  groupZIndex,
+  hitTestNode,
+  isMouseWheel,
+  marqueeHits,
+  nearestSide,
+  nudgeDelta,
+  oppositeSide,
+  panIntoView,
+  rectWithSideAt,
+  smallestFittingWidth,
+  smallestNodeAt,
+  snapDistance,
+  snapResize,
+  stepViewport,
+  toCenterView,
+  toggleSelection,
+  AUTO_PAN_MAX,
+  DROP_GRID_STEP,
   type Viewport
 } from '../src/geometry'
 import type { CanvasNode } from '../src/canvasModel'
@@ -296,5 +321,186 @@ describe('side geometry is total', () => {
   it('bezierPath and arrowPoints stay finite with a bogus side', () => {
     expect(bezierPath(sideAnchor(rect, bogus), bogus, { x: 200, y: 0 }, 'left')).not.toContain('NaN')
     expect(arrowPoints({ x: 0, y: 0 }, bogus, 10)).not.toContain('NaN')
+  })
+})
+
+const card = (id: string, x: number, y: number, width = 100, height = 100): CanvasNode => ({ id, type: 'text', text: '', x, y, width, height })
+const group = (id: string, x: number, y: number, width: number, height: number): CanvasNode => ({ id, type: 'group', x, y, width, height })
+
+describe('connection paths', () => {
+  const from = { x: 0, y: 0 }
+  const to = { x: 600, y: 0 }
+  it('starts the stroke at the lead point under an arrowhead and draws the anchor→lead segment without one', () => {
+    const oneWay = edgePath(from, 'right', to, 'left', 10, { from: false, to: true })
+    expect(oneWay.path.startsWith('M 0 0 L 10 0 C')).toBe(true)
+    expect(oneWay.path.endsWith('590 0')).toBe(true)
+    const both = edgePath(from, 'right', to, 'left', 10, { from: true, to: true })
+    expect(both.path.startsWith('M 10 0 C')).toBe(true)
+    const none = edgePath(from, 'right', to, 'left', 10, { from: false, to: false })
+    expect(none.path.endsWith('590 0 L 600 0')).toBe(true)
+  })
+  it('bows the controls out by half the distance, kept within 30–400 world units', () => {
+    const controls = (path: string): number[] => path.split(' C ')[1].split(' ').map(Number)
+    expect(controls(bezierPath(from, 'right', to, 'left'))).toEqual([300, 0, 300, 0, 600, 0])
+    expect(controls(bezierPath(from, 'right', { x: 20, y: 0 }, 'left')).slice(0, 2)).toEqual([30, 0])
+    expect(controls(bezierPath(from, 'right', { x: 2000, y: 0 }, 'left')).slice(0, 2)).toEqual([400, 0])
+  })
+  it('reports a box holding the whole curve for culling', () => {
+    const { box } = edgePath(from, 'bottom', to, 'bottom', 10)
+    expect(box.y).toBe(0)
+    expect(box.height).toBeGreaterThanOrEqual(300)
+    expect(box.x).toBe(0)
+    expect(box.width).toBe(600)
+  })
+})
+
+describe('fit, snap distance and centre view', () => {
+  it('fits with a 10% margin that scales with the board, never above 100%', () => {
+    expect(fitView({ x: 0, y: 0, width: 1000, height: 500 }, 550, 550)).toEqual({ zoom: 0.5, x: 25, y: 150 })
+    expect(fitView({ x: 0, y: 0, width: 10, height: 10 }, 800, 600).zoom).toBe(1)
+    expect(fitView({ x: 0, y: 0, width: 1e6, height: 10 }, 800, 600).zoom).toBe(MIN_ZOOM)
+    expect(fitView({ x: 0, y: 0, width: 0, height: 0 }, 800, 600)).toEqual({ zoom: 1, x: 400, y: 300 })
+  })
+  it('converts 15 screen pixels to world units, rounded up', () => {
+    expect(snapDistance(1)).toBe(15)
+    expect(snapDistance(2)).toBe(8)
+    expect(snapDistance(0.25)).toBe(60)
+  })
+  it('round-trips the viewport through centre space and clamps the zoom', () => {
+    const view = { x: -120, y: 45, zoom: 0.5 }
+    const center = toCenterView(view, 800, 600)
+    expect(center).toEqual({ x: 1040, y: 510, zoom: -1 })
+    expect(fromCenterView(center, 800, 600)).toEqual(view)
+    expect(fromCenterView({ x: 0, y: 0, zoom: 9 }, 800, 600).zoom).toBe(MAX_ZOOM)
+  })
+})
+
+describe('viewport animation', () => {
+  it('closes about 15% of the gap per 10 ms frame, in log2 zoom and centre space', () => {
+    const target = { x: 400, y: 300, zoom: 2 }
+    const step = stepViewport({ x: 400, y: 300, zoom: 1 }, target, 10, 800, 600)
+    expect(step.done).toBe(false)
+    expect(Math.log2(step.viewport.zoom)).toBeCloseTo(1 - 0.984 ** 10, 6)
+    expect(toCenterView(step.viewport, 800, 600).x).toBeCloseTo(0)
+  })
+  it('lands exactly on the target once the gap is below the epsilons', () => {
+    let current: Viewport = { x: 0, y: 0, zoom: 1 }
+    const target = { x: 333.3, y: -20, zoom: 0.25 }
+    let frames = 0
+    for (; frames < 2000; frames++) {
+      const step = stepViewport(current, target, 16, 800, 600)
+      current = step.viewport
+      if (step.done) break
+    }
+    expect(current).toBe(target)
+    expect(frames).toBeLessThan(60)
+  })
+  it('tells a mouse wheel from a trackpad', () => {
+    expect(isMouseWheel({ deltaX: 0, deltaY: 100, wheelDeltaY: -120 })).toBe(true)
+    expect(isMouseWheel({ deltaX: 0, deltaY: 40, wheelDeltaY: -120 })).toBe(false)
+    expect(isMouseWheel({ deltaX: 2, deltaY: 100, wheelDeltaY: -120 })).toBe(false)
+    expect(isMouseWheel({ deltaX: 0, deltaY: 4, wheelDeltaY: -12 })).toBe(false)
+    expect(isMouseWheel({ deltaX: 0, deltaY: 100 })).toBe(false)
+  })
+})
+
+describe('pan into view, nudge and auto-pan', () => {
+  const view = { x: 0, y: 0, zoom: 1 }
+  it('moves as little as possible, or fits what is larger than the pane', () => {
+    expect(panIntoView(view, { x: 30, y: 30, width: 100, height: 100 }, 800, 600, 20)).toBe(view)
+    expect(panIntoView(view, { x: 750, y: 30, width: 100, height: 100 }, 800, 600, 20)).toEqual({ x: -70, y: 0, zoom: 1 })
+    expect(panIntoView(view, { x: -50, y: -40, width: 100, height: 100 }, 800, 600, 20)).toEqual({ x: 70, y: 60, zoom: 1 })
+    expect(panIntoView(view, { x: 0, y: 0, width: 2000, height: 100 }, 800, 600, 20).zoom).toBeLessThan(1)
+  })
+  it('steps one grid line, five with Shift, and first aligns an off-grid selection to the grid', () => {
+    const onGrid = { x: 40, y: 60, width: 100, height: 100 }
+    expect(nudgeDelta(onGrid, 'right', 20, false, true)).toEqual({ x: 20, y: 0 })
+    expect(nudgeDelta(onGrid, 'up', 20, true, true)).toEqual({ x: 0, y: -100 })
+    const off = { x: 47, y: 63, width: 100, height: 100 }
+    expect(nudgeDelta(off, 'left', 20, false, true)).toEqual({ x: -7, y: 0 })
+    expect(nudgeDelta(off, 'right', 20, true, true)).toEqual({ x: 13, y: 0 })
+    expect(nudgeDelta(off, 'down', 20, false, true)).toEqual({ x: 0, y: 17 })
+    expect(nudgeDelta(off, 'down', 20, false, false)).toEqual({ x: 0, y: 20 })
+  })
+  it('scrolls only within 30 px of the edge, by the clamped overshoot times 0.5/sqrt(zoom)', () => {
+    const pane = { width: 800, height: 600 }
+    expect(autoPanDelta(400, 300, pane, 1)).toBeNull()
+    expect(autoPanDelta(10, 300, pane, 1)).toEqual({ x: -10, y: 0 })
+    expect(autoPanDelta(400, 1000, pane, 4)).toEqual({ x: 0, y: AUTO_PAN_MAX * 0.25 })
+    expect(autoPanDelta(-500, -500, pane, 1)).toEqual({ x: -20, y: -20 })
+  })
+})
+
+describe('whole-set grid snap and object snap', () => {
+  it('shifts the set by its bounding box on axes that moved and were not object-snapped', () => {
+    const box = { x: 3, y: 7, width: 100, height: 100 }
+    expect(gridSnapSet(box, 25, 0, 20)).toEqual({ dx: 17, dy: 0 })
+    expect(gridSnapSet(box, 25, 12, 20, { x: false, y: true })).toEqual({ dx: 25, dy: 13 })
+    expect(gridSnapSet(box, 25, 12, 0)).toEqual({ dx: 25, dy: 12 })
+  })
+  it('snaps a moving set by its nearest source line and draws one shortest guide per axis', () => {
+    const sources = [{ x: 0, y: 0, width: 100, height: 100 }, { x: 200, y: 0, width: 50, height: 50 }]
+    const target = { x: 255, y: 300, width: 100, height: 100 }
+    const res = snapToObjects(sources, [target], 10)
+    expect(res.dx).toBe(5)
+    expect(res.dy).toBe(0)
+    expect(res.guides).toEqual([{ orientation: 'v', x1: 255, y1: 50, x2: 255, y2: 300 }])
+  })
+  it('snaps a resized edge to target lines, then to the grid, and reports the guide', () => {
+    const start = { x: 0, y: 0, width: 100, height: 100 }
+    const target = { x: 200, y: 0, width: 100, height: 300 }
+    const snapped = snapResize(start, 'se', 95, 93, { min: 50, targets: [target], threshold: 8, grid: 20 })
+    expect(snapped.rect).toEqual({ x: 0, y: 0, width: 200, height: 200 })
+    expect(snapped.guides).toEqual([{ orientation: 'v', x1: 200, y1: 100, x2: 200, y2: 150 }])
+    const ratio = snapResize(start, 'e', 50, 0, { min: 50, targets: [], threshold: 8, grid: 0, keepAspectRatio: 2 })
+    expect(ratio.rect).toEqual({ x: 0, y: 12.5, width: 150, height: 75 })
+  })
+})
+
+describe('hit testing, marquee and connection targets', () => {
+  const nodes = [group('big', -100, -100, 800, 800), group('small', 0, 0, 300, 300), card('a', 10, 10), card('b', 400, 0)]
+  it('stacks groups by area behind every card', () => {
+    expect(groupZIndex({ width: 800, height: 800 })).toBeLessThan(groupZIndex({ width: 300, height: 300 }))
+    expect(groupZIndex({ width: 1, height: 1 })).toBeLessThan(0)
+  })
+  it('hit-tests with an 8 px slack and the topmost node as drawn', () => {
+    expect(hitTestNode(nodes, { x: 50, y: 50 }, 1)?.id).toBe('a')
+    expect(hitTestNode(nodes, { x: 115, y: 50 }, 1)?.id).toBe('a')
+    expect(hitTestNode(nodes, { x: 120, y: 50 }, 1)?.id).toBe('small')
+    expect(hitTestNode(nodes, { x: 120, y: 50 }, 0.5)?.id).toBe('a')
+    expect(smallestNodeAt(nodes, { x: 200, y: 200 })?.id).toBe('small')
+    expect(distanceToRect({ x: 3, y: 4 }, { x: 6, y: 8, width: 1, height: 1 })).toBe(5)
+  })
+  it('selects groups with a marquee only when it holds them whole, and Shift toggles', () => {
+    expect(marqueeHits(nodes, { x: 5, y: 5, width: 20, height: 20 })).toEqual(['a'])
+    expect(marqueeHits(nodes, { x: -10, y: -10, width: 320, height: 320 })).toEqual(['small', 'a'])
+    expect([...toggleSelection(new Set(['a', 'b']), ['b', 'small'])]).toEqual(['a', 'small'])
+  })
+  it('picks the nearest card side within the snap distance before the pointer reaches the card', () => {
+    expect(connectTarget(nodes, { x: 390, y: 50 }, 15)).toEqual({ node: nodes[3], side: 'left' })
+    expect(connectTarget(nodes, { x: 450, y: 112 }, 15)).toEqual({ node: nodes[3], side: 'bottom' })
+    expect(connectTarget(nodes, { x: 720, y: 50 }, 15)).toBeNull()
+    expect(connectTarget(nodes, { x: 200, y: 200 }, 15)?.node.id).toBe('small')
+    expect(connectTarget(nodes, { x: 50, y: 50 }, 15, (n) => n.id === 'a')?.node.id).toBe('small')
+    expect(nearestSide({ x: 0, y: 0, width: 100, height: 50 }, { x: 95, y: 25 })).toBe('right')
+  })
+  it('places a card made from a dropped connection with its facing side on the pointer', () => {
+    expect(oppositeSide('right')).toBe('left')
+    expect(rectWithSideAt({ x: 800, y: 400 }, 'left', { width: 250, height: 60 })).toEqual({ x: 800, y: 370, width: 250, height: 60 })
+    expect(rectWithSideAt({ x: 100, y: 100 }, 'bottom', { width: 200, height: 100 })).toEqual({ x: 0, y: 0, width: 200, height: 100 })
+  })
+})
+
+describe('dropping files and fitting text', () => {
+  it('lays dropped files out ten to a row, 445 apart', () => {
+    expect(dropGridPosition(0, { x: 10, y: 20 })).toEqual({ x: 10, y: 20 })
+    expect(dropGridPosition(9, { x: 0, y: 0 })).toEqual({ x: 9 * DROP_GRID_STEP, y: 0 })
+    expect(dropGridPosition(10, { x: 0, y: 0 })).toEqual({ x: 0, y: DROP_GRID_STEP })
+  })
+  it('finds the narrowest width that still fits', () => {
+    const calls: number[] = []
+    expect(smallestFittingWidth(50, 400, (w) => { calls.push(w); return w >= 173 })).toBe(173)
+    expect(calls.length).toBeLessThanOrEqual(10)
+    expect(smallestFittingWidth(50, 400, () => false)).toBe(400)
   })
 })

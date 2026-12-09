@@ -113,6 +113,19 @@ export class CanvasDocument {
     }
     return { undo: () => apply('undo'), redo: () => apply('redo') }
   }
+  /**
+   * Fold `after` into the newest history entry when that entry ends exactly
+   * where this edit starts and nothing was undone since: rapid edits become one
+   * step. False when they cannot be merged (record a new entry then).
+   */
+  extendHistory(before: CanvasData, after: CanvasData): boolean {
+    const last = this.historyEntries[this.historyEntries.length - 1]
+    if (!last || this.historyCursor !== this.historyEntries.length || serializeCanvas(last.after) !== serializeCanvas(before)) return false
+    if (serializeCanvas(before) === serializeCanvas(after)) return true
+    last.after = structuredClone(after)
+    this.historySequence++; notifyCanvas(this.owner)
+    return true
+  }
   async applyHistory(direction: 'undo' | 'redo', expectedRevision: string, beforeWrite?: () => Promise<void>, beforeDispatch?: () => void, view?: MountedPluginView): Promise<void> {
     const assert = () => { if (this.history().revision !== expectedRevision) throw Object.assign(new Error('The Canvas history changed.'), { code: 'REVISION_CONFLICT', outcome: 'not-applied' }) }
     assert()

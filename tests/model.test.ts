@@ -35,6 +35,14 @@ import {
   setNodesColor,
   sliceSubpath,
   updateNode,
+  isVideoUrl,
+  linkSize,
+  normalizeCanvas,
+  normalizeEdge,
+  normalizeNode,
+  DEFAULT_GROUP_HEIGHT,
+  DEFAULT_GROUP_WIDTH,
+  type CanvasNode,
   type CanvasData,
   type CanvasEdge,
   type TextNode
@@ -457,5 +465,74 @@ describe('lossless round trips', () => {
   it('writes the vendored spec sample back byte for byte', () => {
     const text = readFileSync(resolve(__dirname, 'fixtures/sample.canvas'), 'utf8')
     expect(serializeCanvas(parseCanvas(text))).toBe(text.replace(/\n$/, ''))
+  })
+})
+
+describe('written shape', () => {
+  it('writes known node fields in editor order after unknown ones, rounding position and size', () => {
+    const node = { custom: 1, type: 'text', text: 't', color: '2', height: 60.6, width: 249.5, y: -0.4, x: 10.2, id: 'n', extra: [1] } as unknown as CanvasNode
+    const out = normalizeNode(node)
+    expect(Object.keys(out)).toEqual(['custom', 'extra', 'id', 'x', 'y', 'width', 'height', 'color', 'type', 'text'])
+    expect(out).toMatchObject({ x: 10, y: -0, width: 250, height: 61 })
+  })
+  it('keeps the very object when it is already in written shape, so an untouched board stays byte-identical', () => {
+    const node: CanvasNode = { id: 'n', x: 0, y: 0, width: 100, height: 100, type: 'group', label: 'G' }
+    expect(normalizeNode(node)).toBe(node)
+    const data: CanvasData = { nodes: [node], edges: [] }
+    expect(normalizeCanvas(data).nodes[0]).toBe(node)
+  })
+  it('writes both edge sides, filling a missing one with the side facing the other card', () => {
+    const nodes = new Map<string, CanvasNode>([
+      ['a', { id: 'a', type: 'text', text: '', x: 0, y: 0, width: 100, height: 100 }],
+      ['b', { id: 'b', type: 'text', text: '', x: 500, y: 0, width: 100, height: 100 }]
+    ])
+    const edge = normalizeEdge({ label: 'l', toNode: 'b', id: 'e', fromNode: 'a', custom: true } as unknown as CanvasEdge, nodes)
+    expect(edge).toMatchObject({ fromSide: 'right', toSide: 'left' })
+    expect(Object.keys(edge)).toEqual(['custom', 'id', 'fromNode', 'fromSide', 'toNode', 'toSide', 'label'])
+    const canonical: CanvasEdge = { id: 'e', fromNode: 'a', fromSide: 'top', toNode: 'b', toSide: 'top' }
+    expect(normalizeEdge(canonical, nodes)).toBe(canonical)
+    const dangling = normalizeEdge({ id: 'e', fromNode: 'a', toNode: 'gone' }, nodes)
+    expect(dangling.fromSide).toBeUndefined()
+  })
+  it('rounds coordinates whenever cards are moved or resized', () => {
+    const moved = setNodePositions(sample, new Map([['a', { x: 10.6, y: -3.2 }]]))
+    expect(moved.nodes[0]).toMatchObject({ x: 11, y: -3 })
+    const resized = setNodeRect(sample, 'a', { x: 0.4, y: 0.5, width: 99.5, height: 100.49 })
+    expect(resized.nodes[0]).toMatchObject({ x: 0, y: 1, width: 100, height: 100 })
+  })
+})
+
+describe('default sizes', () => {
+  it('gives groups the same 400×400 default from every creation path', () => {
+    expect(createGroupNode(0, 0)).toMatchObject({ width: DEFAULT_GROUP_WIDTH, height: DEFAULT_GROUP_HEIGHT })
+    expect(DEFAULT_GROUP_WIDTH).toBe(400)
+    expect(DEFAULT_GROUP_HEIGHT).toBe(400)
+  })
+  it('opens video links at 16:9 and other links square', () => {
+    expect(isVideoUrl('https://www.youtube.com/watch?v=x')).toBe(true)
+    expect(isVideoUrl('https://youtu.be/x')).toBe(true)
+    expect(isVideoUrl('https://vimeo.com/1')).toBe(true)
+    expect(isVideoUrl('https://notyoutube.com/x')).toBe(false)
+    expect(isVideoUrl('not a url')).toBe(false)
+    expect(linkSize('https://vimeo.com/1')).toEqual({ width: 640, height: 360 })
+    expect(linkSize('https://example.com')).toEqual({ width: 400, height: 400 })
+    expect(createLinkNode(0, 0, 'https://youtu.be/x')).toMatchObject({ width: 640, height: 360 })
+  })
+})
+
+describe('duplicate id cache', () => {
+  it('reuses the same copy ids for nodes and inner edges across calls', () => {
+    const data: CanvasData = {
+      nodes: [{ id: 'a', type: 'text', text: '', x: 0, y: 0, width: 10, height: 10 }, { id: 'b', type: 'text', text: '', x: 50, y: 0, width: 10, height: 10 }],
+      edges: [{ id: 'e', fromNode: 'a', toNode: 'b' }]
+    }
+    const cache = new Map<string, string>()
+    const first = duplicateNodes(data, new Set(['a', 'b']), 0, cache)
+    const second = duplicateNodes(data, new Set(['a', 'b']), 0, cache)
+    expect([...second.ids]).toEqual([...first.ids])
+    expect(second.data.edges[1].id).toBe(first.data.edges[1].id)
+    expect(cache.get('edge:e')).toBe(first.data.edges[1].id)
+    expect(first.mapping.get('a')).toBe(first.data.nodes[2].id)
+    expect(first.data.nodes[2]).toMatchObject({ x: 0, y: 0 })
   })
 })
