@@ -23,7 +23,7 @@ Valley ships this core plugin as a verified release artifact in its application 
 | Duplicate | Drag with Alt (macOS) or Ctrl (elsewhere), toggled live while dragging; `Mod`+D |
 | Drag without snapping | Hold Ctrl (macOS) or Alt (elsewhere) |
 | Resize | Drag an edge or a corner; Shift keeps the shape; double-click the top or bottom edge of a text card to fit its height, a side to the narrowest width that wraps no more |
-| Connect | Drag from the dot on a card side; release onto empty space to add a card or a note there |
+| Connect | Drag from the dot on a card side; release onto empty space to add a card or a note there; right-click a connection to follow it to its far end, edit its label or remove it |
 | Edit | Double-click a card, Enter with one card selected; click a selected connection to edit its label |
 | Create | Double-click the board for a card; `Mod`-drag a rectangle and pick a kind; right-click the board; drag a button from the bottom toolbar |
 | Copy, cut, paste | `Mod`+C, `Mod`+X, `Mod`+V (pastes at the centre of the view) |
@@ -33,13 +33,14 @@ Valley ships this core plugin as a verified release artifact in its application 
 ### Mechanics
 
 - The view eases to its target (zoom buttons, fit, zoom to selection, a classic mouse wheel); trackpad scrolling and pinching follow the fingers. Zooming in keeps the point under the pointer, zooming out keeps the centre of the view.
-- Fitting leaves a margin of 10% of the board on each axis and never zooms past 100%. A board reopens where it was left, read-only state included; a new board is fitted.
+- Fitting leaves a margin of 10% of the board on each axis and never zooms past 100%. A board reopens where it was left, read-only state included; a new board is fitted, and an empty one opens with the world origin at the centre of the pane.
 - Grid snap moves the whole selection by its bounding box, so cards keep their offsets to each other. Object snap aligns the start, centre and end lines of the moving cards with those of cards in view within 15 screen pixels, for dragging, resizing and placing a new card, and draws the matched points.
+- The board is promoted to its own compositor layer only while the view moves, so a large board zoomed out is always fully painted, and panning re-renders neither cards nor, until the view crosses a culling cell, connections.
 - Holding a dragged card, a resize, a connection or a new card near the edge of the pane scrolls the board.
 - A marquee selects every card it touches and a group only when it holds the whole group. Groups are always drawn behind cards, larger groups behind smaller ones; dragged cards come to the front.
 - A connection snaps to the nearest side of a card within 15 screen pixels. Dropped onto empty space, it offers a new card, a note, and the notes its source note links to; the new card faces back to the source.
 - Image and video cards take their file's shape; an audio card the player's height. Several dropped files are laid out by name, ten to a row.
-- Positions and sizes are written as whole numbers, cards and connections in a stable field order with both connection sides, so the file stays tidy for other JSON Canvas editors. Quick successive edits, such as a burst of arrow-key moves, are one undo step.
+- Positions and sizes are written as whole numbers (fractions in a file are rounded once it has loaded), cards and connections in a stable field order with both connection sides, so the file stays tidy for other JSON Canvas editors. Quick successive edits, such as a burst of arrow-key moves, are one undo step.
 
 ### Values awaiting live measurement
 

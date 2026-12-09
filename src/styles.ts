@@ -50,7 +50,7 @@ const CSS = `
 .canvas-root.is-connecting { cursor: crosshair; }
 .canvas-root.is-dragging iframe, .canvas-root.is-dragging webview { pointer-events: none; }
 
-.canvas-world { position: absolute; top: 0; left: 0; transform-origin: 0 0; will-change: transform; }
+.canvas-world { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
 
 /* ── Edges ─────────────────────────────────────────────────────────────────── */
 .canvas-edges { position: absolute; overflow: visible; pointer-events: none; }

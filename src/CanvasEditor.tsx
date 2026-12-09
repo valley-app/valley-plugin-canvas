@@ -98,6 +98,13 @@ const HISTORY_COALESCE_MS = 250
 const VIEW_CACHE = 'canvas.view'
 /** At most this many cards mount per frame while the board scrolls new ones into view. */
 const MOUNTS_PER_FRAME = 10
+/**
+ * The board layer is promoted to its own compositor layer (`will-change:
+ * transform`) only while the view moves, and dropped this long after the last
+ * step: a layer kept promoted stays rastered at a stale scale, and on a large
+ * board zoomed out the browser then skips tiles and leaves cards unpainted.
+ */
+const WORLD_IDLE_MS = 200
 /** Linked files a connection dropped from a note offers, at most. */
 const LINKED_FILE_LIMIT = 20
 /** Height of an audio card, when its player does not report one. */
@@ -152,6 +159,7 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
   const snapshot = React.useSyncExternalStore(document.subscribe, document.get, document.get)
   const { data: model, error: saveError } = snapshot
   const rootRef = React.useRef<HTMLDivElement>(null)
+  const worldRef = React.useRef<HTMLDivElement>(null)
   const smartZoomRef = React.useRef<(point: Point) => void>(() => {})
   const viewportState = useCanvasViewport(rootRef, { onSmartZoom: (point) => smartZoomRef.current(point) })
   const { viewport, setViewport, animateViewport, setAxis, viewportRef, viewportSize, dimensions, worldAt } = viewportState
@@ -236,7 +244,8 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
     const rect = viewportSize()
     const bounds = boundsOf(snapshot.data.nodes)
     fitted.done = Boolean(rect && rect.width > 0 && rect.height > 0)
-    if (bounds && rect && fitted.done) setViewport(fitView(bounds, rect.width, rect.height))
+    // An empty board puts the world origin at the centre of the pane.
+    if (rect && fitted.done) setViewport(bounds ? fitView(bounds, rect.width, rect.height) : { x: rect.width / 2, y: rect.height / 2, zoom: 1 })
     if (fitted.done) fitted.view = viewportRef.current
     const pending = pendingCanvasView(relPath, owner)
     if (pending?.viewport) { setViewport(pending.viewport); fitted.done = true; fitted.view = null }
@@ -503,6 +512,20 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
     const size = path ? naturalSizes.get(path) : undefined
     return size ? size.width / size.height : null
   }
+  // Fractional positions and sizes in a file are rounded once it has loaded,
+  // shown and saved whole, without an undo step (every edit writes whole numbers).
+  const loadRounded = React.useMemo(() => ({ done: false }), [document])
+  React.useEffect(() => {
+    if (loadRounded.done || !snapshot.ready || snapshot.invalid || !isViewActive()) return
+    loadRounded.done = true
+    if (readOnlyRef.current) return
+    const data = modelRef.current
+    const whole = (node: CanvasNode): boolean => [node.x, node.y, node.width, node.height].every(Number.isInteger)
+    if (data.nodes.every(whole)) return
+    const next = { ...data, nodes: data.nodes.map((node) => whole(node) ? node : { ...node, x: Math.round(node.x), y: Math.round(node.y), width: Math.round(node.width), height: Math.round(node.height) }) }
+    setModelBoth(next)
+    scheduleSave(next)
+  }, [snapshot, loadRounded])
   // A media card takes its file's shape once that is known (an audio card its
   // player's height), without an undo step: it is the card settling, not an edit.
   const settled = React.useMemo(() => new Set<string>(), [document])
@@ -1016,6 +1039,14 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
     if (!isViewActive()) return
     const nodeId = target?.closest?.('[data-node-id]')?.getAttribute('data-node-id') ?? null
     const world = worldAt({ clientX: at.x, clientY: at.y })
+    const edgeId = nodeId ? null : target?.closest?.('[data-edge-id]')?.getAttribute('data-edge-id') ?? null
+    const edge = edgeId ? edgeById(modelRef.current, edgeId) : undefined
+    if (edge) {
+      replaceSelection(new Set())
+      setSelectedEdge(edge.id)
+      void api.ui.openMenu(edgeMenuItems(edge, world), at)
+      return
+    }
     if (nodeId) {
       if (!selectionRef.current.has(nodeId)) selectSingleNode(nodeId)
       const node = nodeById(modelRef.current, nodeId)
@@ -1031,6 +1062,21 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
       { type: 'separator' },
       { id: 'read-only', label: uiText('auto.9b19a5a212de'), type: 'checkbox', checked: readOnly, onSelect: () => applyViewControl('locked', !readOnly) }
     ], at)
+  }
+
+  /** A connection's own menu; "Follow connection" eases to the end farther from where it was clicked. */
+  const edgeMenuItems = (edge: CanvasEdge, at: Point): MenuItems => {
+    const follow = (): void => {
+      const ends = [nodeById(modelRef.current, edge.fromNode), nodeById(modelRef.current, edge.toNode)].filter((node): node is CanvasNode => Boolean(node))
+      const far = ends.sort((a, b) => distanceToRect(at, b) - distanceToRect(at, a))[0]
+      if (far) fitTo([far], true)
+    }
+    return [
+      { id: 'follow', label: uiText('canvas.menu.followConnection'), icon: <ZoomToSelectionIcon />, onSelect: follow },
+      { id: 'label', label: uiText('auto.84e1c434e634'), icon: <EditIcon />, enabled: !locked, onSelect: () => setEditingEdgeLabel(edge.id) },
+      { type: 'separator' },
+      { id: 'remove', label: uiText('canvas.menu.remove'), icon: <TrashIcon />, danger: true, enabled: !locked, onSelect: deleteSelection }
+    ]
   }
 
   // ── Selection menu placement ─────────────────────────────────────────────────
@@ -1099,6 +1145,26 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
     return () => clearTimeout(timer)
   })
   const rendered = wantedIds ? mountedIds : null
+  // Connections are culled against the view rounded out to a coarse grid, so a
+  // pan re-renders the connection layer only when it crosses a cell.
+  const cullCell = visibleWorld ? 2 ** Math.ceil(Math.log2(Math.max(visibleWorld.width, visibleWorld.height, 1))) : 0
+  const cullX = visibleWorld ? Math.floor(visibleWorld.x / cullCell) * cullCell - cullCell : 0
+  const cullY = visibleWorld ? Math.floor(visibleWorld.y / cullCell) * cullCell - cullCell : 0
+  const edgeCull = React.useMemo((): Rect | null => visibleWorld ? { x: cullX, y: cullY, width: cullCell * 3, height: cullCell * 3 } : null, [visibleWorld !== null, cullX, cullY, cullCell])
+
+  // will-change only while the view moves (see WORLD_IDLE_MS). Set on the
+  // element directly: no render for the flag, and React never owns it.
+  const movedView = React.useRef(viewport)
+  const idleTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  React.useLayoutEffect(() => {
+    const world = worldRef.current
+    if (!world || movedView.current === viewport) return
+    movedView.current = viewport
+    world.style.willChange = 'transform'
+    clearTimeout(idleTimer.current)
+    idleTimer.current = setTimeout(() => { world.style.willChange = '' }, WORLD_IDLE_MS)
+  }, [viewport])
+  React.useEffect(() => () => clearTimeout(idleTimer.current), [])
 
   const rootClass =
     'canvas-root' +
@@ -1139,6 +1205,7 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
       onDrop={onDrop}
     >
       <div
+        ref={worldRef}
         className="canvas-world"
         style={{ transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})`, ['--zm' as string]: String(zm) } as React.CSSProperties}
       >
@@ -1147,7 +1214,7 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
           nodesById={nodesById}
           selectedEdge={selectedEdge}
           selectedEdges={extraEdges}
-          visible={visibleWorld}
+          visible={edgeCull}
           editingLabel={editingEdgeLabel}
           zm={zm}
           connecting={Boolean(preview)}

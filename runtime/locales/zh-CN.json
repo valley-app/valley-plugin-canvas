@@ -142,6 +142,7 @@
   "canvas.help.scroll": "滚动",
   "canvas.help.click": "点击",
   "canvas.help.dragSelect": "拖动以选择",
+  "canvas.menu.followConnection": "跟随连接",
   "canvas.menu.remove": "删除",
   "canvas.menu.setColor": "设置颜色",
   "canvas.menu.zoomToSelection": "缩放至所选",

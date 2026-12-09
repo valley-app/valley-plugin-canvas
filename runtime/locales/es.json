@@ -142,6 +142,7 @@
   "canvas.help.scroll": "Desplazar rueda",
   "canvas.help.click": "Clic",
   "canvas.help.dragSelect": "Arrastrar para seleccionar",
+  "canvas.menu.followConnection": "Seguir conexión",
   "canvas.menu.remove": "Quitar",
   "canvas.menu.setColor": "Definir color",
   "canvas.menu.zoomToSelection": "Zoom a la selección",

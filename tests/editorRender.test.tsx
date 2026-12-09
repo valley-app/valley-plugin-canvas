@@ -1317,6 +1317,58 @@ describe('CanvasEditor board mechanics', () => {
     expect(mock.undoActions).toHaveLength(1)
   })
 
+  it('promotes the board layer only while the view moves, so an idle board re-rasters at its current zoom', async () => {
+    sizePane()
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas(oneCard) })
+    await screen.findByText('Hello canvas')
+    const world = container.querySelector('.canvas-world') as HTMLElement
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
+    expect(world.style.willChange).toBe('')
+    fireEvent.wheel(rootOf(container), { clientX: 400, clientY: 300, deltaX: 0, deltaY: 40 })
+    expect(world.style.willChange).toBe('transform')
+    // A card rerender during the move leaves the flag alone.
+    click(container, 'a')
+    expect(world.style.willChange).toBe('transform')
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
+    expect(world.style.willChange).toBe('')
+  })
+
+  it('opens an empty board with the world origin at the centre of the pane', async () => {
+    sizePane()
+    mountWith({ 'Test.canvas': serializeCanvas({ nodes: [], edges: [] }) })
+    await waitFor(() => expect(view()).toEqual({ x: 400, y: 300, zoom: 1 }))
+  })
+
+  it('rounds fractional positions and sizes once a file has loaded, saved without an undo step', async () => {
+    const board: CanvasData = { nodes: [{ id: 'f', type: 'text', text: 'Frac', x: 10.4, y: -3.5, width: 150.75, height: 90.25 }, card('w', 300, 0)], edges: [] }
+    mountWith({ 'Test.canvas': serializeCanvas(board) })
+    await screen.findByText('Frac')
+    await waitFor(() => expect(data().nodes[0]).toMatchObject({ x: 10, y: -3, width: 151, height: 90 }))
+    expect(data().nodes[1]).toBe(data().nodes[1])
+    await act(async () => { await mock.runBeforeUnload() })
+    expect(parseCanvas(await mock.api.realm.readFile('Test.canvas')).nodes[0]).toMatchObject({ x: 10, y: -3, width: 151, height: 90 })
+    expect(mock.undoActions).toHaveLength(0)
+  })
+
+  it('offers a connection menu on right-click whose "Follow connection" eases to the far end', async () => {
+    sizePane()
+    const board: CanvasData = { nodes: [card('a', 0, 0, 200, 100), card('b', 3000, 0, 200, 100)], edges: [{ id: 'e', fromNode: 'a', fromSide: 'right', toNode: 'b', toSide: 'left' }] }
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas(board) })
+    await waitFor(() => expect(container.querySelector('[data-edge-id="e"]')).toBeTruthy())
+    const v = view()
+    const near = { x: 300 * v.zoom + v.x, y: 50 * v.zoom + v.y }
+    const path = container.querySelector('[data-edge-id="e"] .canvas-interaction-path')!
+    fireEvent.pointerDown(path, { button: 2, pointerId: 2, clientX: near.x, clientY: near.y })
+    fireEvent.contextMenu(path, { clientX: near.x, clientY: near.y })
+    fireEvent.pointerUp(rootOf(container), { pointerId: 2, clientX: near.x, clientY: near.y })
+    await waitFor(() => expect(mock.menus).toHaveLength(1))
+    const items = mock.menus[0]
+    expect(items.filter((item) => 'label' in item).map((item) => item.label)).toEqual(['Follow connection', 'Edit label', 'Remove'])
+    expect(container.querySelector('[data-edge-id="e"]')).toHaveClass('is-focused')
+    await act(async () => { await items[0].onSelect!({ newTab: false }) })
+    await waitFor(() => expect(view()).toEqual(fitView({ x: 3000, y: 0, width: 200, height: 100 }, 800, 600)))
+  })
+
   it('stacks groups behind every card, larger groups further back', async () => {
     const board: CanvasData = { nodes: [card('c', 10, 10), { id: 'small', type: 'group', x: 0, y: 0, width: 200, height: 200 }, { id: 'big', type: 'group', x: -50, y: -50, width: 600, height: 600 }], edges: [] }
     const { container } = mountWith({ 'Test.canvas': serializeCanvas(board) })

@@ -142,6 +142,7 @@
   "canvas.help.scroll": "Défiler",
   "canvas.help.click": "Clic",
   "canvas.help.dragSelect": "Glisser pour sélectionner",
+  "canvas.menu.followConnection": "Suivre la connexion",
   "canvas.menu.remove": "Supprimer",
   "canvas.menu.setColor": "Définir la couleur",
   "canvas.menu.zoomToSelection": "Zoomer sur la sélection",

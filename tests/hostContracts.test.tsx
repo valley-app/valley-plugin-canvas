@@ -101,6 +101,9 @@ describe('package host contracts', () => {
     expect(css).toMatch(/\.canvas-edges:not\(\.is-connecting\) g:hover path\.canvas-display-path,\s*\.canvas-edges:not\(\.is-connecting\) g\.is-focused path\.canvas-display-path \{ stroke-width: calc\(5\.5px \* var\(--zm\)\); \}/)
     expect(css).toContain('.canvas-snap-guides { position: absolute; inset: 0; z-index: 14; pointer-events: none; overflow: visible; opacity: .6; }')
     expect(css).toContain('.canvas-snap-guide line { stroke: var(--accent-color); stroke-width: 1px; }')
+    // The board layer is promoted only while it moves (set inline by the editor), never by the stylesheet.
+    expect(css).toContain('.canvas-world { position: absolute; top: 0; left: 0; transform-origin: 0 0; }')
+    expect(css).not.toContain('will-change: transform')
     const start = css.indexOf('\n.canvas-group-label {')
     const label = css.slice(start, css.indexOf('}', start))
     expect(label).toContain('padding: 4px 8px')
