@@ -1357,11 +1357,14 @@ describe('CanvasEditor board mechanics', () => {
     vi.stubGlobal('Image', LoadingImage)
     const board: CanvasData = { nodes: [
       { id: 'pic', type: 'file', file: 'pic.png', x: 0, y: 0, width: 400, height: 400 },
+      { id: 'wide', type: 'file', file: 'pic.png', x: 0, y: 500, width: 470, height: 264 },
       { id: 'song', type: 'file', file: 'song.mp3', x: 500, y: 0, width: 400, height: 400 },
       { id: 'note', type: 'file', file: 'Note.md', x: 1000, y: 0, width: 400, height: 400 }
     ], edges: [] }
     mountWith({ 'Test.canvas': serializeCanvas(board), 'Note.md': '# Note' })
     await waitFor(() => expect(data().nodes.find((node) => node.id === 'pic')).toMatchObject({ width: 400, height: 225 }))
+    // A box wider than the picture keeps its height and narrows to fit.
+    expect(data().nodes.find((node) => node.id === 'wide')).toMatchObject({ width: 469, height: 264 })
     expect(data().nodes.find((node) => node.id === 'song')).toMatchObject({ width: 400, height: 42 })
     expect(data().nodes.find((node) => node.id === 'note')).toMatchObject({ width: 400, height: 400 })
     expect(mock.undoActions).toHaveLength(0)

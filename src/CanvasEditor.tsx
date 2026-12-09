@@ -59,6 +59,7 @@ import {
   boundsOf,
   distanceToRect,
   dropGridPosition,
+  fitRatio,
   fitView,
   fromCenterView,
   gridSpacing,
@@ -535,17 +536,18 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
     for (const node of data.nodes) {
       const key = `${node.id}:${node.type === 'file' ? node.file : node.type === 'group' ? `${node.background}:${node.backgroundStyle}` : ''}`
       if (settled.has(key)) continue
-      let height: number | null = null
+      let size: { width: number; height: number } | null = null
       if (node.type === 'file' && classifyFilePath(node.file) === 'audio') {
         const player = rootRef.current?.querySelector(`[data-node-id="${CSS.escape(node.id)}"] audio`) as HTMLElement | null
-        height = player?.clientHeight || AUDIO_HEIGHT
+        const height = player?.clientHeight || AUDIO_HEIGHT
+        size = { width: node.width, height: Math.abs(height - node.height) > 1 ? height : node.height }
       } else {
         const ratio = aspectRatioOf(node)
-        if (ratio) height = Math.round(node.width / ratio)
+        if (ratio) size = fitRatio(node, ratio)
       }
-      if (height === null) continue
+      if (size === null) continue
       settled.add(key)
-      if (Math.abs(height - node.height) > 1) data = setNodeRect(data, node.id, { x: node.x, y: node.y, width: node.width, height })
+      if (size.width !== node.width || size.height !== node.height) data = setNodeRect(data, node.id, { x: node.x, y: node.y, ...size })
     }
     if (data === modelRef.current) return
     setModelBoth(data)

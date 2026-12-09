@@ -468,6 +468,16 @@ export function resizeHandleAt(rect: Rect, p: Point, band: number): ResizeHandle
   return (v + h || null) as ResizeHandle | null
 }
 
+/**
+ * The largest whole-number size of `ratio` (width/height) that fits inside
+ * `box`, top-left corner kept: a media card settling to its file's shape.
+ */
+export function fitRatio(box: { width: number; height: number }, ratio: number): { width: number; height: number } {
+  return box.width / box.height > ratio
+    ? { width: Math.round(box.height * ratio), height: box.height }
+    : { width: box.width, height: Math.round(box.width / ratio) }
+}
+
 /** All 8 resize-handle directions (corners + edge midpoints). */
 export const RESIZE_HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] as const
 export type ResizeHandle = (typeof RESIZE_HANDLES)[number]

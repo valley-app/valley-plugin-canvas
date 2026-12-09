@@ -3,6 +3,7 @@ import {
   bezierMidpoint,
   EDGE_LEAD,
   resizeHandleAt,
+  fitRatio,
   arrowPoints,
   bezierPath,
   boundsOf,
@@ -239,6 +240,12 @@ describe('bounds + fit + snap + resize', () => {
     expect(resizeHandleAt(rect, { x: 100, y: 50 }, 10)).toBeNull()
     expect(resizeHandleAt(rect, { x: -1, y: 50 }, 10)).toBeNull()
     expect(resizeHandleAt({ x: 0, y: 0, width: 12, height: 100 }, { x: 8, y: 50 }, 10)).toBe('e')
+  })
+  it('fitRatio fits a ratio inside the box, keeping the side that limits it', () => {
+    expect(fitRatio({ width: 470, height: 264 }, 16 / 9)).toEqual({ width: 469, height: 264 })
+    expect(fitRatio({ width: 400, height: 400 }, 16 / 9)).toEqual({ width: 400, height: 225 })
+    expect(fitRatio({ width: 400, height: 400 }, 1 / 2)).toEqual({ width: 200, height: 400 })
+    expect(fitRatio({ width: 469, height: 264 }, 16 / 9)).toEqual({ width: 469, height: 264 })
   })
   it('resizeRect grows from the east handle', () => {
     expect(resizeRect({ x: 0, y: 0, width: 100, height: 100 }, 'e', 20, 0, 40)).toEqual({ x: 0, y: 0, width: 120, height: 100 })

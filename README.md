@@ -42,7 +42,7 @@ Valley ships this core plugin as a verified release artifact in its application 
 - A marquee selects every card it touches and a group only when it holds the whole group. Groups are always drawn behind cards, larger groups behind smaller ones; connections and their labels run between the two, so a card covers a label; dragged cards come to the front.
 - A connection leaves each card straight for 7 world units, then bends with control points half the distance out, between 70 and 150 world units.
 - A connection snaps to the nearest side of a card within 15 screen pixels. Dropped onto empty space, it offers a new card, a note, and the notes its source note links to; the new card faces back to the source.
-- Image and video cards take their file's shape; an audio card the player's height. Several dropped files are laid out by name, ten to a row.
+- Image and video cards take their file's shape, the largest that fits inside the stored size; an audio card the player's height. Several dropped files are laid out by name, ten to a row.
 - Positions and sizes are written as whole numbers (fractions in a file are rounded once it has loaded), cards and connections in a stable field order with both connection sides, so the file stays tidy for other JSON Canvas editors. Quick successive edits, such as a burst of arrow-key moves, are one undo step.
 
 ### Values awaiting live measurement
