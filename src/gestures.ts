@@ -11,6 +11,9 @@ import {
   marqueeHits,
   nodeRect,
   rectContains,
+  resizeHandleAt,
+  zoomMultiplier,
+  RESIZE_BAND,
   rectFromPoints,
   rectsIntersect,
   screenToWorld,
@@ -102,6 +105,8 @@ type Interaction =
       engaged: boolean
       /** Copies are dragged instead of the originals (clone key held, live). */
       cloned: boolean
+      /** A Shift-press on a selected card: it leaves the selection if the press ends without moving. */
+      toggleOff?: string
       /** Original id → copy id, so a copy toggled away and back keeps its id. */
       copyIds: Map<string, string>
     }
@@ -267,9 +272,16 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
     rootRef.current?.focus()
 
     let ids = new Set(selectionRef.current)
+    // A press in the band along the border resizes, as on the handles outside it.
+    const alone = !ids.has(node.id) || ids.size === 1
+    const band = RESIZE_BAND * zoomMultiplier(viewportRef.current.zoom)
+    const handle = !readOnlyRef.current && !e.shiftKey && alone ? resizeHandleAt(nodeRect(node), worldAt(e), band) : null
+    if (handle) { onResizeStart(e, node, handle); return }
+    let toggleOff: string | undefined
     if (e.shiftKey) {
       if (selectedEdgeRef.current) { setExtraEdges(new Set([...extraEdgesRef.current, selectedEdgeRef.current])); setSelectedEdge(null) }
-      if (ids.has(node.id)) ids.delete(node.id)
+      // Shift on a selected card drags the selection along one axis; a Shift-click without movement deselects it.
+      if (ids.has(node.id)) toggleOff = node.id
       else ids.add(node.id)
       replaceSelection(ids, { keepEdges: true })
     } else {
@@ -291,7 +303,8 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
       moved: false,
       engaged: false,
       cloned: cloneKey(e),
-      copyIds: new Map()
+      copyIds: new Map(),
+      toggleOff
     }
     if (it.cloned) {
       const base = dragBase(it)
@@ -602,6 +615,12 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
       } else {
         onConnectDrop({ node: it.fromNode, side: it.fromSide }, worldAt(e), { x: e.clientX, y: e.clientY }, () => setPreview(null))
       }
+      return
+    }
+    if (it.type === 'drag' && !it.moved && it.toggleOff) {
+      const ids = new Set(selectionRef.current)
+      ids.delete(it.toggleOff)
+      replaceSelection(ids, { keepEdges: true })
       return
     }
     if ((it.type === 'drag' || it.type === 'resize') && it.moved) {

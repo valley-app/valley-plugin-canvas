@@ -539,59 +539,59 @@ describe('command, Properties and undo lifetimes', () => {
 })
 
 describe('Canvas preview ownership', () => {
+  // The editor mounts only the cards in view, so a mounted card loads its
+  // preview at once; it unloads while zoomed out (previewEnabled false) or
+  // while the page is hidden.
   function preview() {
     const mock = withHostUi(createMockValleyApi({ manifest: { id: 'canvas' }, files: { 'Fern.md': 'Fern preview' } }))
     const owner = initRuntime(mock.api); owners.push(owner)
-    let intersect!: (value: boolean) => void
-    vi.stubGlobal('IntersectionObserver', class {
-      constructor(private callback: IntersectionObserverCallback) {}
-      observe(target: Element) { intersect = value => this.callback([{ target, isIntersecting: value } as IntersectionObserverEntry], this as unknown as IntersectionObserver) }
-      disconnect() {}
-    })
     const props: NodeViewProps = {
       owner, previewEnabled: true,
       node: { id: 'fern', type: 'file', file: 'Fern.md', x: 0, y: 0, width: 200, height: 100 },
       index: 0, selected: false, focused: false, editing: false, dragging: false, zoom: 1, readOnly: false,
       onNodePointerDown: vi.fn(), onResizeStart: vi.fn(), onConnectStart: vi.fn(), onStartEdit: vi.fn(), onCommit: vi.fn(), onCancelEdit: vi.fn()
     }
-    return { mock, owner, props, intersect: (value: boolean) => intersect(value) }
+    const setHidden = (hidden: boolean): void => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => hidden ? 'hidden' : 'visible' })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+    return { mock, owner, props, setHidden }
   }
+  afterEach(() => { Reflect.deleteProperty(document, 'visibilityState') })
 
-  it('loads only visible rich previews and refreshes only relevant realm changes', async () => {
-    const { mock, props, intersect } = preview()
+  it('loads a mounted rich preview at once and refreshes it only for relevant realm changes while shown', async () => {
+    const { mock, props, setHidden } = preview()
     const read = vi.spyOn(mock.api.realm, 'readFileBaseline')
     const mounted = render(<NodeView {...props} />)
     try {
-      expect(read).not.toHaveBeenCalled()
-      await act(async () => intersect(true))
       expect(await screen.findByText('Fern preview')).toBeTruthy()
       expect(read).toHaveBeenCalledOnce()
       await act(async () => mock.emitRealmChanged({ changes: [{ relPath: 'Other.md', kind: 'change' }] }))
       expect(read).toHaveBeenCalledOnce()
-      act(() => intersect(false))
+      act(() => setHidden(true))
+      expect(screen.queryByText('Fern preview')).toBeNull()
       await act(async () => mock.emitRealmChanged({ changes: [{ relPath: 'Fern.md', kind: 'change' }] }))
       expect(read).toHaveBeenCalledOnce()
       mounted.rerender(<NodeView {...props} previewEnabled={false} />)
-      await act(async () => intersect(true))
+      await act(async () => setHidden(false))
       expect(read).toHaveBeenCalledOnce()
       mounted.rerender(<NodeView {...props} />)
       await waitFor(() => expect(read).toHaveBeenCalledTimes(2))
       read.mockRejectedValueOnce(new Error('Preview read failed'))
       await act(async () => mock.emitRealmChanged({ changes: [{ relPath: 'Fern.md', kind: 'change' }] }))
       expect(await screen.findByRole('alert')).toHaveTextContent('Preview read failed')
-    } finally { mounted.unmount(); vi.unstubAllGlobals(); vi.restoreAllMocks() }
+    } finally { mounted.unmount(); vi.restoreAllMocks() }
   })
 
-  it('joins accepted preview reads after hiding the card and disposing its owner', async () => {
-    const { mock, owner, props, intersect } = preview()
+  it('joins accepted preview reads after unloading the card and disposing its owner', async () => {
+    const { mock, owner, props } = preview()
     const held = deferred<void>()
     const readFile = mock.api.realm.readFileBaseline
     const read = vi.spyOn(mock.api.realm, 'readFileBaseline').mockImplementationOnce(async path => { await held.promise; return readFile(path) })
     const mounted = render(<NodeView {...props} />)
     try {
-      act(() => intersect(true))
       await waitFor(() => expect(read).toHaveBeenCalledOnce())
-      act(() => intersect(false))
+      mounted.rerender(<NodeView {...props} previewEnabled={false} />)
       const ended = vi.fn()
       let closing!: Promise<void>
       await act(async () => { closing = owner.dispose().then(ended); await Promise.resolve() })
@@ -599,22 +599,22 @@ describe('Canvas preview ownership', () => {
       await act(async () => { held.resolve(); await closing })
       expect(screen.queryByText('Fern preview')).toBeNull()
       expect(read).toHaveBeenCalledOnce()
-    } finally { held.resolve(); mounted.unmount(); vi.unstubAllGlobals(); vi.restoreAllMocks() }
+    } finally { held.resolve(); mounted.unmount(); vi.restoreAllMocks() }
   })
 
   it('keeps the active text draft across visibility and detail-level changes', async () => {
-    const { props, intersect } = preview()
+    const { props, setHidden } = preview()
     const node = { id: 'text', type: 'text' as const, text: 'Saved text', x: 0, y: 0, width: 200, height: 100 }
     const mounted = render(<NodeView {...props} node={node} editing />)
     try {
       fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Unsaved ä ö ü draft' } })
-      act(() => intersect(false))
+      act(() => setHidden(true))
       mounted.rerender(<NodeView {...props} node={node} editing previewEnabled={false} />)
       expect(screen.getByRole('textbox')).toHaveValue('Unsaved ä ö ü draft')
       mounted.rerender(<NodeView {...props} node={node} editing />)
-      await act(async () => intersect(true))
+      await act(async () => setHidden(false))
       expect(screen.getByRole('textbox')).toHaveValue('Unsaved ä ö ü draft')
-    } finally { mounted.unmount(); vi.unstubAllGlobals(); vi.restoreAllMocks() }
+    } finally { mounted.unmount(); vi.restoreAllMocks() }
   })
 })
 
@@ -788,7 +788,7 @@ describe('exact Canvas mounted controls', () => {
     const fixture = await controls(connected)
     try {
       const card = fixture.mounted.container.querySelectorAll('.canvas-root')[0].querySelector('[data-node-id="a"]')!
-      await act(async () => { fireEvent.pointerDown(card, { button: 0, pointerId: 3, clientX: 10, clientY: 10 }) })
+      await act(async () => { fireEvent.pointerDown(card, { button: 0, pointerId: 3, clientX: 40, clientY: 30 }) })
       expect(canvasMountedSession(left, fixture.owner).get().nodeIds).toEqual(['a'])
       expect(canvasMountedSession(left, fixture.owner).get().controlsBlocked).toBe(false)
       expect(fixture.provider.getSnapshot(fixture.context(left)).items.zoom.disabled).toBe(false)

@@ -53,7 +53,7 @@ const CSS = `
 .canvas-world { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
 
 /* ── Edges ─────────────────────────────────────────────────────────────────── */
-.canvas-edges { position: absolute; overflow: visible; pointer-events: none; }
+.canvas-edges { position: absolute; overflow: visible; pointer-events: none; z-index: -1; }
 .canvas-edges path.canvas-display-path {
   pointer-events: none;
   fill: none;
@@ -84,7 +84,9 @@ const CSS = `
 .canvas-edges g.is-focused polygon.canvas-path-end { fill: var(--accent-color); stroke: var(--accent-color); }
 .canvas-edge-preview { fill: none; stroke: var(--accent-color); stroke-width: calc(2px * var(--zm)); stroke-dasharray: 5 4; }
 
-.canvas-edge-labels { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 50000; }
+/* Connections and their labels run below every card (z-index 0 and up) and above every group (negative). */
+.canvas-edge-labels { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: -1; }
+.canvas-edge-labels.is-editing { z-index: 300000; }
 .canvas-path-label-wrapper { position: absolute; width: 0; height: 0; }
 .canvas-path-label {
   position: absolute;
@@ -260,6 +262,8 @@ textarea.canvas-path-label { resize: none; outline: none; min-width: calc(4em * 
 .canvas-node-resizer[data-resize='s'] { left: 0; right: 0; width: auto; bottom: calc(-10px * var(--zm)); cursor: ns-resize; }
 .canvas-node-resizer[data-resize='w'] { top: 0; bottom: 0; height: auto; left: calc(-10px * var(--zm)); cursor: ew-resize; }
 .canvas-node-resizer[data-resize='e'] { top: 0; bottom: 0; height: auto; right: calc(-10px * var(--zm)); cursor: ew-resize; }
+/* Corners sit above the side strips, so the whole corner square resizes both axes. */
+.canvas-node-resizer[data-resize='ne'], .canvas-node-resizer[data-resize='se'], .canvas-node-resizer[data-resize='sw'], .canvas-node-resizer[data-resize='nw'] { z-index: 4; }
 .canvas-node-resizer[data-resize='ne'] { right: calc(-10px * var(--zm)); top: calc(-10px * var(--zm)); cursor: nesw-resize; }
 .canvas-node-resizer[data-resize='se'] { right: calc(-10px * var(--zm)); bottom: calc(-10px * var(--zm)); cursor: nwse-resize; }
 .canvas-node-resizer[data-resize='nw'] { left: calc(-10px * var(--zm)); top: calc(-10px * var(--zm)); cursor: nwse-resize; }

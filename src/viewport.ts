@@ -20,7 +20,8 @@ function deltaPixels(e: WheelEvent): number {
  */
 function scrollsInsideCard(e: WheelEvent): boolean {
   const target = e.target as Element | null
-  const content = target?.closest?.('.canvas-node .canvas-node-content')
+  // Only the focused card scrolls; over any other card the board pans.
+  const content = target?.closest?.('.canvas-node.is-focused .canvas-node-content')
   if (!content) return false
   for (let node: Element | null = target; node && node !== content.parentElement; node = node.parentElement) {
     const element = node as HTMLElement
@@ -31,6 +32,9 @@ function scrollsInsideCard(e: WheelEvent): boolean {
   }
   return false
 }
+
+/** Screen pixels a plain wheel pans per pixel of delta (measured live: 100 px of delta pans 93 px). */
+export const WHEEL_PAN_FACTOR = 0.93
 
 /** Two touch points closer together than this, in pixels, do not pinch yet. */
 const PINCH_THRESHOLD = 5
@@ -181,8 +185,8 @@ export function useCanvasViewport(rootRef: RefObject<HTMLDivElement>, options: V
         if (animated) animateViewport((v) => zoomBy(v, pivot.x, pivot.y, octaves))
         else setViewport((v) => zoomBy(v, pivot.x, pivot.y, octaves))
       } else {
-        const dx = e.shiftKey && !e.deltaX ? -deltaPixels(e) : -e.deltaX
-        const dy = e.shiftKey && !e.deltaX ? 0 : -deltaPixels(e)
+        const dx = (e.shiftKey && !e.deltaX ? -deltaPixels(e) : -e.deltaX) * WHEEL_PAN_FACTOR
+        const dy = (e.shiftKey && !e.deltaX ? 0 : -deltaPixels(e)) * WHEEL_PAN_FACTOR
         if (animated) animateViewport((v) => panBy(v, dx, dy))
         else panViewport(dx, dy)
       }

@@ -1127,7 +1127,8 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
     if (!wantedIds) return
     const wanted = new Set(wantedIds)
     const next = new Set([...mountedIds].filter((id) => wanted.has(id)))
-    const budget = mountBudget.current.frame === mountFrame ? 0 : MOUNTS_PER_FRAME
+    // Opening a board mounts every card in view at once; later pans and zooms are budgeted.
+    const budget = mountedIds.size === 0 ? Infinity : mountBudget.current.frame === mountFrame ? 0 : MOUNTS_PER_FRAME
     let added = 0
     let pending = false
     for (const id of wantedIds) {

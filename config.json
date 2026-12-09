@@ -99,7 +99,7 @@
         "label": "Snap to grid",
         "labelKey": "plugin.canvas.field.snapGrid",
         "type": "boolean",
-        "default": false,
+        "default": true,
         "description": "Snap cards to a grid while moving and resizing.",
         "descriptionKey": "auto.b749cc40ed17"
       },

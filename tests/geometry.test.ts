@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   bezierMidpoint,
+  EDGE_LEAD,
+  resizeHandleAt,
   arrowPoints,
   bezierPath,
   boundsOf,
@@ -226,6 +228,18 @@ describe('bounds + fit + snap + resize', () => {
     expect(snap(31, 0)).toBe(31) // a zero grid is a no-op
   })
 
+  it('resizeHandleAt finds the band just inside the border, corners where two bands meet', () => {
+    const rect = { x: 0, y: 0, width: 200, height: 100 }
+    expect(resizeHandleAt(rect, { x: 3, y: 50 }, 10)).toBe('w')
+    expect(resizeHandleAt(rect, { x: 195, y: 50 }, 10)).toBe('e')
+    expect(resizeHandleAt(rect, { x: 100, y: 0 }, 10)).toBe('n')
+    expect(resizeHandleAt(rect, { x: 100, y: 92 }, 10)).toBe('s')
+    expect(resizeHandleAt(rect, { x: 196, y: 96 }, 10)).toBe('se')
+    expect(resizeHandleAt(rect, { x: 4, y: 4 }, 10)).toBe('nw')
+    expect(resizeHandleAt(rect, { x: 100, y: 50 }, 10)).toBeNull()
+    expect(resizeHandleAt(rect, { x: -1, y: 50 }, 10)).toBeNull()
+    expect(resizeHandleAt({ x: 0, y: 0, width: 12, height: 100 }, { x: 8, y: 50 }, 10)).toBe('e')
+  })
   it('resizeRect grows from the east handle', () => {
     expect(resizeRect({ x: 0, y: 0, width: 100, height: 100 }, 'e', 20, 0, 40)).toEqual({ x: 0, y: 0, width: 120, height: 100 })
   })
@@ -339,16 +353,25 @@ describe('connection paths', () => {
     const none = edgePath(from, 'right', to, 'left', 10, { from: false, to: false })
     expect(none.path.endsWith('590 0 L 600 0')).toBe(true)
   })
-  it('bows the controls out by half the distance, kept within 30–400 world units', () => {
+  it('bows the controls out by half the distance, kept within 70–150 world units', () => {
     const controls = (path: string): number[] => path.split(' C ')[1].split(' ').map(Number)
-    expect(controls(bezierPath(from, 'right', to, 'left'))).toEqual([300, 0, 300, 0, 600, 0])
-    expect(controls(bezierPath(from, 'right', { x: 20, y: 0 }, 'left')).slice(0, 2)).toEqual([30, 0])
-    expect(controls(bezierPath(from, 'right', { x: 2000, y: 0 }, 'left')).slice(0, 2)).toEqual([400, 0])
+    expect(controls(bezierPath(from, 'right', to, 'left'))).toEqual([150, 0, 450, 0, 600, 0])
+    expect(controls(bezierPath(from, 'right', { x: 20, y: 0 }, 'left')).slice(0, 2)).toEqual([70, 0])
+    expect(controls(bezierPath(from, 'right', { x: 231.6, y: 0 }, 'left')).slice(0, 2)).toEqual([115.8, 0])
+    expect(controls(bezierPath(from, 'right', { x: 2000, y: 0 }, 'left')).slice(0, 2)).toEqual([150, 0])
+  })
+  it('leads 7 world units straight out of each card, measuring the bend between the lead points', () => {
+    expect(EDGE_LEAD).toBe(7)
+    const plain = edgePath(from, 'right', { x: 300, y: 0 }, 'left', EDGE_LEAD, { from: false, to: false })
+    expect(plain.path).toBe('M 0 0 L 7 0 C 150 0 150 0 293 0 L 300 0')
+    const arrow = edgePath(from, 'right', { x: 300, y: 0 }, 'left', EDGE_LEAD)
+    expect(arrow.path).toBe('M 0 0 L 7 0 C 150 0 150 0 293 0')
+    expect(arrow.end).toEqual({ x: 293, y: 0 })
   })
   it('reports a box holding the whole curve for culling', () => {
     const { box } = edgePath(from, 'bottom', to, 'bottom', 10)
     expect(box.y).toBe(0)
-    expect(box.height).toBeGreaterThanOrEqual(300)
+    expect(box.height).toBe(160)
     expect(box.x).toBe(0)
     expect(box.width).toBe(600)
   })

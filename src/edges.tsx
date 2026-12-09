@@ -9,7 +9,7 @@ import {
   validSide
 } from './canvasModel'
 import {
-  ARROW_LENGTH,
+  EDGE_LEAD,
   arrowHead,
   bezierPath,
   boundsOf,
@@ -26,7 +26,8 @@ import {
 // control-point bows + arrowheads (the curve can bow out by up to ~400px).
 const SVG_PAD = 500
 /** Edge labels sit above unselected cards (their z-index band), so host content leaves room for them. */
-const LABEL_LAYER = 50000
+/** Labels sit below every card (layer 0 and up) and above every group (negative layers). */
+const LABEL_LAYER = -1
 
 function opposite(side: EdgeSide): EdgeSide {
   return side === 'top' ? 'bottom' : side === 'bottom' ? 'top' : side === 'left' ? 'right' : 'left'
@@ -71,7 +72,7 @@ function computeEdgeGeometry(edge: CanvasEdge, a: CanvasNode, b: CanvasNode, zm:
   const to = sideAnchor(rb, toSide)
   const fromArrow = (validEnd(edge.fromEnd) ?? 'none') === 'arrow'
   const toArrow = (validEnd(edge.toEnd) ?? 'arrow') === 'arrow'
-  const drawn = edgePath(from, fromSide, to, toSide, ARROW_LENGTH * zm, { from: fromArrow, to: toArrow })
+  const drawn = edgePath(from, fromSide, to, toSide, EDGE_LEAD, { from: fromArrow, to: toArrow })
   return {
     edge,
     path: drawn.path,
@@ -162,7 +163,7 @@ export const EdgeLayer = (props: EdgeLayerProps): ReturnType<typeof React.create
         )}
       </svg>
 
-      <div className="canvas-edge-labels">
+      <div className={`canvas-edge-labels${editingLabel ? ' is-editing' : ''}`}>
         {geoms.map((g) => {
           const editing = editingLabel === g.edge.id
           if (!g.edge.label && !editing) return null
@@ -229,15 +230,17 @@ const EdgeLabelInput = (props: {
   return (
     <textarea
       className="canvas-path-label is-editing"
-      data-plugin-widget-occluder={LABEL_LAYER}
+      data-plugin-widget-occluder=""
       autoFocus
+      onFocus={(e) => e.currentTarget.select()}
       rows={Math.max(1, value.split('\n').length)}
       value={value}
       onPointerDown={(e) => e.stopPropagation()}
       onChange={(e) => setValue(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' && !e.shiftKey) {
+        // Enter starts a new line; clicking away (or Mod+Enter) commits.
+        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
           e.preventDefault()
           commit()
         } else if (e.key === 'Escape') {

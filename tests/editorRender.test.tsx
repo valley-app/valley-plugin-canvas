@@ -96,10 +96,10 @@ describe('CanvasEditor', () => {
     const root = container.querySelector('.canvas-root') as HTMLElement
     const card = container.querySelector('[data-node-id="a"]') as HTMLElement
     root.setPointerCapture = vi.fn()
-    fireEvent.pointerDown(card, { button: 0, pointerId: 6, clientX: 10, clientY: 10, ctrlKey })
-    fireEvent.pointerUp(document.body, { pointerId: 6, clientX: 12, clientY: 10 })
-    fireEvent.pointerMove(card, { pointerId: 6, buttons: 0, clientX: 90, clientY: 90 })
-    fireEvent.pointerMove(card, { pointerId: 6, buttons: 0, clientX: 110, clientY: 110 })
+    fireEvent.pointerDown(card, { button: 0, pointerId: 6, clientX: 40, clientY: 30, ctrlKey })
+    fireEvent.pointerUp(document.body, { pointerId: 6, clientX: 42, clientY: 30 })
+    fireEvent.pointerMove(card, { pointerId: 6, buttons: 0, clientX: 120, clientY: 110 })
+    fireEvent.pointerMove(card, { pointerId: 6, buttons: 0, clientX: 140, clientY: 130 })
     expect(root.setPointerCapture).not.toHaveBeenCalled()
     expect(canvasSession('Test.canvas')!.get().data).toEqual(oneCard)
     expect(container.querySelector('.canvas-node.is-dragging')).toBeNull()
@@ -114,18 +114,18 @@ describe('CanvasEditor', () => {
     const root = container.querySelector('.canvas-root') as HTMLElement
     const card = container.querySelector('[data-node-id="a"]') as HTMLElement
     root.setPointerCapture = vi.fn()
-    fireEvent.pointerDown(card, { button: 0, pointerId: 8, clientX: 10, clientY: 10, ctrlKey })
+    fireEvent.pointerDown(card, { button: 0, pointerId: 8, clientX: 40, clientY: 30, ctrlKey })
     expect(root.setPointerCapture).not.toHaveBeenCalled()
     const selected = canvasSession('Test.canvas')!.get().nodeIds
     expect(selected).toHaveLength(1)
     if (ctrlKey) expect(selected[0]).not.toBe('a')
-    fireEvent.pointerMove(card, { pointerId: 8, buttons: 1, clientX: 14, clientY: 10, ctrlKey })
+    fireEvent.pointerMove(card, { pointerId: 8, buttons: 1, clientX: 44, clientY: 30, ctrlKey })
     expect(root.setPointerCapture).toHaveBeenCalledTimes(1)
     expect(root.setPointerCapture).toHaveBeenCalledWith(8)
-    fireEvent.pointerMove(root, { pointerId: 8, buttons: 1, clientX: 80, clientY: 50, ctrlKey })
+    fireEvent.pointerMove(root, { pointerId: 8, buttons: 1, clientX: 110, clientY: 70, ctrlKey })
     expect(root.setPointerCapture).toHaveBeenCalledTimes(1)
     expect(container.querySelector(`[data-node-id="${selected[0]}"]`)).toHaveClass('is-dragging')
-    fireEvent.pointerUp(root, { pointerId: 8, clientX: 80, clientY: 50 })
+    fireEvent.pointerUp(root, { pointerId: 8, clientX: 110, clientY: 70 })
     await act(async () => { await mock.runBeforeUnload() })
     const saved = parseCanvas(await mock.api.realm.readFile('Test.canvas'))
     expect(saved.nodes).toHaveLength(ctrlKey ? 2 : 1)
@@ -759,8 +759,13 @@ describe('CanvasEditor chrome', () => {
 
     fireEvent.doubleClick(label)
     const input = (await screen.findByDisplayValue('because')) as HTMLInputElement
+    expect(input.selectionStart).toBe(0)
+    expect(input.selectionEnd).toBe('because'.length)
     fireEvent.change(input, { target: { value: 'therefore' } })
+    // Enter starts a new line in the label; Mod+Enter (or clicking away) commits.
     fireEvent.keyDown(input, { key: 'Enter' })
+    expect(screen.getByDisplayValue('therefore')).toBe(input)
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true })
 
     await waitFor(async () => {
       const data = parseCanvas(await mock.api.realm.readFile('Test.canvas'))
@@ -905,6 +910,59 @@ describe('CanvasEditor board mechanics', () => {
   }
   const card = (id: string, x: number, y: number, width = 100, height = 100): CanvasData['nodes'][number] => ({ id, type: 'text', text: id, x, y, width, height })
 
+  it('resizes from a press just inside the border, corners on both axes, and moves from the middle', async () => {
+    sizePane()
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas({ nodes: [card('a', 0, 0, 200, 100)], edges: [] }) })
+    await screen.findByText('a')
+    act(() => { canvasSession('Test.canvas')!.restore({ viewport: { x: 0, y: 0, zoom: 1 } }) })
+    const root = rootOf(container)
+    root.setPointerCapture = vi.fn()
+    const drag = (from: [number, number], to: [number, number], id: number): void => {
+      fireEvent.pointerDown(nodeEl(container, 'a'), { button: 0, pointerId: id, clientX: from[0], clientY: from[1] })
+      fireEvent.pointerMove(root, { pointerId: id, buttons: 1, clientX: to[0], clientY: to[1] })
+      fireEvent.pointerUp(root, { pointerId: id, clientX: to[0], clientY: to[1] })
+    }
+    drag([3, 50], [-47, 50], 1)
+    expect(nodeOf('a')).toMatchObject({ x: -50, y: 0, width: 250, height: 100 })
+    drag([195, 95], [215, 125], 2)
+    expect(nodeOf('a')).toMatchObject({ x: -50, y: 0, width: 270, height: 130 })
+    drag([60, 60], [80, 60], 3)
+    expect(nodeOf('a')).toMatchObject({ x: -30, y: 0, width: 270, height: 130 })
+  })
+
+  it('moves the selection with Shift held instead of deselecting, and deselects on a Shift-click without movement', async () => {
+    sizePane()
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas({ nodes: [card('a', 0, 0, 200, 100), card('b', 300, 0, 200, 100)], edges: [] }) })
+    await screen.findByText('b')
+    act(() => { canvasSession('Test.canvas')!.restore({ viewport: { x: 0, y: 0, zoom: 1 } }) })
+    const root = rootOf(container)
+    root.setPointerCapture = vi.fn()
+    click(container, 'a', { clientX: 60, clientY: 50 })
+    click(container, 'b', { clientX: 360, clientY: 50, shiftKey: true })
+    expect(selected().sort()).toEqual(['a', 'b'])
+    fireEvent.pointerDown(nodeEl(container, 'a'), { button: 0, pointerId: 4, clientX: 60, clientY: 50, shiftKey: true })
+    fireEvent.pointerMove(root, { pointerId: 4, buttons: 1, clientX: 120, clientY: 60, shiftKey: true })
+    fireEvent.pointerUp(root, { pointerId: 4, clientX: 120, clientY: 60 })
+    expect(selected().sort()).toEqual(['a', 'b'])
+    // Shift keeps the move on its dominant axis.
+    expect(nodeOf('a')).toMatchObject({ x: 60, y: 0 })
+    expect(nodeOf('b')).toMatchObject({ x: 360, y: 0 })
+    click(container, 'a', { clientX: 120, clientY: 50, shiftKey: true })
+    expect(selected()).toEqual(['b'])
+  })
+
+  it('draws connection labels below cards and above groups, and lifts the one being edited', async () => {
+    const board: CanvasData = { nodes: [card('a', 0, 0), card('b', 300, 0)], edges: [{ id: 'e', fromNode: 'a', toNode: 'b', label: 'via' }] }
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas(board) })
+    await screen.findByText('via')
+    const labels = container.querySelector('.canvas-edge-labels') as HTMLElement
+    expect(labels).not.toHaveClass('is-editing')
+    expect(container.querySelector('.canvas-path-label')?.getAttribute('data-plugin-widget-occluder')).toBe('-1')
+    fireEvent.doubleClick(container.querySelector('.canvas-path-label')!)
+    await screen.findByDisplayValue('via')
+    expect(labels).toHaveClass('is-editing')
+  })
+
   it('nudges the selection a grid step with the arrow keys, five with Shift, as one undo step for a quick burst', async () => {
     const { container } = mountWith({ 'Test.canvas': serializeCanvas(oneCard) })
     await screen.findByText('Hello canvas')
@@ -1007,18 +1065,18 @@ describe('CanvasEditor board mechanics', () => {
     await screen.findByText('Hello canvas')
     const root = rootOf(container)
     root.setPointerCapture = vi.fn()
-    fireEvent.pointerDown(nodeEl(container, 'a'), { button: 0, pointerId: 9, clientX: 10, clientY: 10, ctrlKey: true })
-    fireEvent.pointerMove(root, { pointerId: 9, buttons: 1, clientX: 50, clientY: 10, ctrlKey: true })
+    fireEvent.pointerDown(nodeEl(container, 'a'), { button: 0, pointerId: 9, clientX: 40, clientY: 30, ctrlKey: true })
+    fireEvent.pointerMove(root, { pointerId: 9, buttons: 1, clientX: 80, clientY: 30, ctrlKey: true })
     expect(data().nodes).toHaveLength(2)
     const copy = data().nodes[1].id
-    fireEvent.pointerMove(root, { pointerId: 9, buttons: 1, clientX: 60, clientY: 10 })
+    fireEvent.pointerMove(root, { pointerId: 9, buttons: 1, clientX: 90, clientY: 30 })
     expect(data().nodes).toHaveLength(1)
     expect(data().nodes[0]).toMatchObject({ id: 'a', x: 50 })
-    fireEvent.pointerMove(root, { pointerId: 9, buttons: 1, clientX: 70, clientY: 10, ctrlKey: true })
+    fireEvent.pointerMove(root, { pointerId: 9, buttons: 1, clientX: 100, clientY: 30, ctrlKey: true })
     expect(data().nodes.map((node) => node.id)).toEqual(['a', copy])
     expect(data().nodes[0]).toMatchObject({ x: 0 })
-    fireEvent.pointerMove(root, { pointerId: 9, buttons: 1, clientX: 80, clientY: 10 })
-    fireEvent.pointerUp(root, { pointerId: 9, clientX: 80, clientY: 10 })
+    fireEvent.pointerMove(root, { pointerId: 9, buttons: 1, clientX: 110, clientY: 30 })
+    fireEvent.pointerUp(root, { pointerId: 9, clientX: 110, clientY: 30 })
     expect(data().nodes).toEqual([{ ...oneCard.nodes[0], x: 70 }])
     expect(mock.undoActions).toHaveLength(1)
   })
@@ -1169,27 +1227,30 @@ describe('CanvasEditor board mechanics', () => {
     })
   })
 
-  it('mounts only cards in view, a few per frame, and culls connections out of view', async () => {
+  it('mounts every card in view on open, then a few per frame, and culls connections out of view', async () => {
     sizePane()
     const frames: FrameRequestCallback[] = []
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => { frames.push(callback); return frames.length })
     vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
-    const nodes = Array.from({ length: 25 }, (_, i) => card(`n${i}`, (i % 5) * 120, Math.floor(i / 5) * 120))
-    const board: CanvasData = { nodes: [...nodes, card('far1', 9000, 9000), card('far2', 9400, 9000)], edges: [{ id: 'near', fromNode: 'n0', toNode: 'n1' }, { id: 'far', fromNode: 'far1', toNode: 'far2' }] }
+    const cluster = (prefix: string, x0: number, y0: number): CanvasData['nodes'] => Array.from({ length: 25 }, (_, i) => card(`${prefix}${i}`, x0 + (i % 5) * 120, y0 + Math.floor(i / 5) * 120))
+    const board: CanvasData = { nodes: [...cluster('n', 0, 0), ...cluster('f', 9000, 9000)], edges: [{ id: 'near', fromNode: 'n0', toNode: 'n1' }, { id: 'far', fromNode: 'f0', toNode: 'f1' }] }
     const { container } = mountWith({ 'Test.canvas': serializeCanvas(board) })
-    await waitFor(() => expect(container.querySelectorAll('.canvas-node').length).toBeGreaterThan(0))
-    expect(container.querySelectorAll('.canvas-node').length).toBeLessThanOrEqual(10)
+    const mounted = (prefix: string): number => [...container.querySelectorAll('.canvas-node')].filter((el) => el.getAttribute('data-node-id')!.startsWith(prefix)).length
+    await waitFor(() => expect(mounted('n')).toBe(25))
     while (frames.length) await act(async () => { frames.shift()!(0) })
-    // The initial fit takes in the far cards too; zoom to the near cluster to leave them off screen.
-    act(() => { canvasSession('Test.canvas')!.get() })
-    fireEvent.keyDown(rootOf(container), { key: 'a', ctrlKey: true })
-    fireEvent.keyDown(rootOf(container), { key: 'Escape' })
-    click(container, 'n0')
-    fireEvent.wheel(rootOf(container), { clientX: 0, clientY: 0, ctrlKey: true, deltaY: -400 })
+    const restore = (x: number, y: number): void => act(() => { canvasSession('Test.canvas')!.restore({ viewport: { x, y, zoom: 1 } }) })
+    restore(0, 0)
     while (frames.length) await act(async () => { frames.shift()!(0) })
-    expect(nodeEl(container, 'far1')).toBeNull()
-    expect(nodeEl(container, 'n0')).toBeTruthy()
+    expect(mounted('f')).toBe(0)
     expect(container.querySelector('[data-edge-id="far"]')).toBeNull()
+    restore(-9000, -9000)
+    expect(mounted('f')).toBeLessThanOrEqual(10)
+    expect(mounted('f')).toBeGreaterThan(0)
+    while (frames.length) await act(async () => { frames.shift()!(0) })
+    expect(mounted('f')).toBe(25)
+    expect(mounted('n')).toBe(0)
+    expect(container.querySelector('[data-edge-id="far"]')).toBeTruthy()
+    expect(container.querySelector('[data-edge-id="near"]')).toBeNull()
   })
 
   it('brings dragged cards to the front, and frames a multi-selection with its exact bounds', async () => {
@@ -1198,16 +1259,16 @@ describe('CanvasEditor board mechanics', () => {
     await screen.findByText('over')
     const root = rootOf(container)
     root.setPointerCapture = vi.fn()
-    fireEvent.pointerDown(nodeEl(container, 'under'), { button: 0, pointerId: 3, clientX: 5, clientY: 5 })
-    fireEvent.pointerMove(root, { pointerId: 3, buttons: 1, clientX: 105, clientY: 5 })
-    fireEvent.pointerUp(root, { pointerId: 3, clientX: 105, clientY: 5 })
+    fireEvent.pointerDown(nodeEl(container, 'under'), { button: 0, pointerId: 3, clientX: 35, clientY: 35 })
+    fireEvent.pointerMove(root, { pointerId: 3, buttons: 1, clientX: 135, clientY: 35 })
+    fireEvent.pointerUp(root, { pointerId: 3, clientX: 135, clientY: 35 })
     expect(data().nodes.map((node) => node.id)).toEqual(['over', 'under'])
     fireEvent.keyDown(root, { key: 'a', ctrlKey: true })
     const box = container.querySelector('.mod-group-selection') as HTMLElement
     expect([box.style.left, box.style.top, box.style.width, box.style.height]).toEqual(['20px', '0px', '280px', '120px'])
   })
 
-  it('eases a classic mouse wheel zoom, and leaves the wheel to a card that scrolls unless Ctrl is held', async () => {
+  it('eases a classic mouse wheel zoom, pans over unfocused cards, and leaves the wheel to a focused card that scrolls unless Ctrl is held', async () => {
     sizePane()
     const { container } = mountWith({ 'Test.canvas': serializeCanvas(oneCard) })
     await screen.findByText('Hello canvas')
@@ -1224,8 +1285,16 @@ describe('CanvasEditor board mechanics', () => {
     Object.defineProperty(content, 'clientHeight', { configurable: true, value: 100 })
     // Let the eased zoom land.
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 600)) })
+    const shown = view()
+    expect(shown.zoom).toBeGreaterThan(before.zoom)
+    // Over a card that is not focused the wheel pans the board, 93 px per 100 px of delta.
+    fireEvent.wheel(content, { clientX: 400, clientY: 300, deltaY: 100 })
+    expect(view()).toEqual({ ...shown, y: shown.y - 93 })
+    fireEvent.wheel(content, { clientX: 400, clientY: 300, deltaY: 100, shiftKey: true })
+    expect(view()).toEqual({ ...shown, x: shown.x - 93, y: shown.y - 93 })
+    click(container, 'a')
+    expect(nodeEl(container, 'a')).toHaveClass('is-focused')
     const still = view()
-    expect(still.zoom).toBeGreaterThan(before.zoom)
     fireEvent.wheel(content, { clientX: 400, clientY: 300, deltaY: 40 })
     expect(view()).toEqual(still)
     fireEvent.wheel(content, { clientX: 400, clientY: 300, deltaY: -40, ctrlKey: true })

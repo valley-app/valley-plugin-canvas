@@ -187,12 +187,14 @@ export function bezierPath(from: Point, fromSide: EdgeSide, to: Point, toSide: E
 
 /**
  * How far a connector's control points sit out along the side normals:
- * `clamp(distance · factor, min, max)` world units. Awaiting live measurement
- * (README "Mechanics"); these are the best source values.
+ * `clamp(distance · factor, min, max)` world units, the distance taken between
+ * the two lead points (measured live on 36 connections).
  */
 export const EDGE_CONTROL_FACTOR = 0.5
-export const EDGE_CONTROL_MIN = 30
-export const EDGE_CONTROL_MAX = 400
+export const EDGE_CONTROL_MIN = 70
+export const EDGE_CONTROL_MAX = 150
+/** World units a connector runs straight out of each card before it bends. */
+export const EDGE_LEAD = 7
 
 /** The two cubic control points {@link bezierPath} bows through. */
 function bezierControls(from: Point, fromSide: EdgeSide, to: Point, toSide: EdgeSide): [Point, Point] {
@@ -443,6 +445,27 @@ export function gridSnapSet(start: Rect, dx: number, dy: number, grid: number, a
     dx: axes.x && dx !== 0 && grid > 0 ? snap(start.x + dx, grid) - start.x : dx,
     dy: axes.y && dy !== 0 && grid > 0 ? snap(start.y + dy, grid) - start.y : dy
   }
+}
+
+/**
+ * Half the width of a card's resize band, in world units at zoom multiplier 1:
+ * the band straddles the border, so a press up to this far inside the card
+ * resizes instead of moving it.
+ */
+export const RESIZE_BAND = 10
+
+/**
+ * The resize handle a press at `p` inside `rect` lands on, or null when it is
+ * farther than `band` from every edge. Near two edges it is the corner; a card
+ * narrower than two bands gives the press to its nearer edge.
+ */
+export function resizeHandleAt(rect: Rect, p: Point, band: number): ResizeHandle | null {
+  const left = p.x - rect.x, right = rect.x + rect.width - p.x
+  const top = p.y - rect.y, bottom = rect.y + rect.height - p.y
+  if (Math.min(left, right, top, bottom) < 0) return null
+  const h = Math.min(left, right) <= band ? (left <= right ? 'w' : 'e') : ''
+  const v = Math.min(top, bottom) <= band ? (top <= bottom ? 'n' : 's') : ''
+  return (v + h || null) as ResizeHandle | null
 }
 
 /** All 8 resize-handle directions (corners + edge midpoints). */

@@ -14,17 +14,17 @@ Valley ships this core plugin as a verified release artifact in its application 
 
 | Action | Input |
 | --- | --- |
-| Pan | Scroll; drag with the middle or right button; hold Space and drag; Ctrl-drag on macOS; two fingers on a touch screen |
+| Pan | Scroll (over any card but the focused one); drag with the middle or right button; hold Space and drag; Ctrl-drag on macOS; two fingers on a touch screen |
 | Zoom | `Mod`+scroll or pinch; the zoom buttons; smart zoom (two-finger double tap on a Mac trackpad) |
 | Zoom to fit / to selection | Shift+1 / Shift+2, or the controls and the selection menu |
-| Select | Click; Shift-click adds or removes a card or a connection; drag on the board for a marquee, Shift-drag to toggle what it covers |
+| Select | Click; Shift-click adds or removes a card or a connection (Shift-dragging a selected card moves the selection instead); drag on the board for a marquee, Shift-drag to toggle what it covers |
 | Select all | `Mod`+A |
 | Move | Drag; Shift keeps one axis; arrow keys move one grid step, Shift+arrow five |
 | Duplicate | Drag with Alt (macOS) or Ctrl (elsewhere), toggled live while dragging; `Mod`+D |
 | Drag without snapping | Hold Ctrl (macOS) or Alt (elsewhere) |
-| Resize | Drag an edge or a corner; Shift keeps the shape; double-click the top or bottom edge of a text card to fit its height, a side to the narrowest width that wraps no more |
+| Resize | Drag an edge or a corner, from just outside the border to 10 px inside it; Shift keeps the shape; double-click the top or bottom edge of a text card to fit its height, a side to the narrowest width that wraps no more |
 | Connect | Drag from the dot on a card side; release onto empty space to add a card or a note there; right-click a connection to follow it to its far end, edit its label or remove it |
-| Edit | Double-click a card, Enter with one card selected; click a selected connection to edit its label |
+| Edit | Double-click a card, Enter with one card selected; click a selected connection to edit its label (Enter starts a new line; click away or `Mod`+Enter to finish) |
 | Create | Double-click the board for a card; `Mod`-drag a rectangle and pick a kind; right-click the board; drag a button from the bottom toolbar |
 | Copy, cut, paste | `Mod`+C, `Mod`+X, `Mod`+V (pastes at the centre of the view) |
 | Delete | Delete or Backspace (cards and connections together) |
@@ -32,19 +32,22 @@ Valley ships this core plugin as a verified release artifact in its application 
 
 ### Mechanics
 
+- A plain wheel pans 93 screen pixels per 100 pixels of delta. Only the focused card scrolls its own content; over any other card the wheel pans the board.
 - The view eases to its target (zoom buttons, fit, zoom to selection, a classic mouse wheel); trackpad scrolling and pinching follow the fingers. Zooming in keeps the point under the pointer, zooming out keeps the centre of the view.
 - Fitting leaves a margin of 10% of the board on each axis and never zooms past 100%. A board reopens where it was left, read-only state included; a new board is fitted, and an empty one opens with the world origin at the centre of the pane.
-- Grid snap moves the whole selection by its bounding box, so cards keep their offsets to each other. Object snap aligns the start, centre and end lines of the moving cards with those of cards in view within 15 screen pixels, for dragging, resizing and placing a new card, and draws the matched points.
+- Snap to grid is on by default, so dragged and resized cards land on whole grid steps. Grid snap moves the whole selection by its bounding box, so cards keep their offsets to each other. Object snap aligns the start, centre and end lines of the moving cards with those of cards in view within 15 screen pixels, for dragging, resizing and placing a new card, and draws the matched points.
 - The board is promoted to its own compositor layer only while the view moves, so a large board zoomed out is always fully painted, and panning re-renders neither cards nor, until the view crosses a culling cell, connections.
+- Opening a board shows every card in view at once; cards that come into view later mount a few per frame.
 - Holding a dragged card, a resize, a connection or a new card near the edge of the pane scrolls the board.
-- A marquee selects every card it touches and a group only when it holds the whole group. Groups are always drawn behind cards, larger groups behind smaller ones; dragged cards come to the front.
+- A marquee selects every card it touches and a group only when it holds the whole group. Groups are always drawn behind cards, larger groups behind smaller ones; connections and their labels run between the two, so a card covers a label; dragged cards come to the front.
+- A connection leaves each card straight for 7 world units, then bends with control points half the distance out, between 70 and 150 world units.
 - A connection snaps to the nearest side of a card within 15 screen pixels. Dropped onto empty space, it offers a new card, a note, and the notes its source note links to; the new card faces back to the source.
 - Image and video cards take their file's shape; an audio card the player's height. Several dropped files are laid out by name, ten to a row.
 - Positions and sizes are written as whole numbers (fractions in a file are rounded once it has loaded), cards and connections in a stable field order with both connection sides, so the file stays tidy for other JSON Canvas editors. Quick successive edits, such as a burst of arrow-key moves, are one undo step.
 
 ### Values awaiting live measurement
 
-These come from the best available source and are kept as named constants until measured against a running board: wheel pan factor (1), animation end threshold (0.001 log2 zoom), connection lead (arrowhead length × zoom factor), connection control distance (half the distance, 30–400), arrowhead rotation, side anchor (side midpoint), nearest-side choice and default side, snap anchors (start, centre, end), drag threshold (3 px), id format (16 hex characters), file layout, default connection ends, video hosts (YouTube, Vimeo), group body click, connection follow, connection snap distance (15 px), drop layout origin, audio height (42), edge label height (20) and undo coalescing (250 ms).
+These come from the best available source and are kept as named constants until measured against a running board: animation end threshold (0.001 log2 zoom), arrowhead rotation, side anchor (side midpoint), nearest-side choice and default side, snap anchors (start, centre, end), drag threshold (3 px), id format (16 hex characters), file layout, default connection ends, video hosts (YouTube, Vimeo), group body click, connection follow, connection snap distance (15 px), drop layout origin, audio height (42), edge label height (20) and undo coalescing (250 ms).
 
 ## Package
 

@@ -102,23 +102,17 @@ const BAND_EDITING = 200000
 export const NodeView = (props: NodeViewProps): ReturnType<typeof React.createElement> => {
   const { node, index, selected, focused, editing, dragging, readOnly } = props
   const root = React.useRef<HTMLDivElement>(null)
-  const [visible, setVisible] = React.useState(typeof IntersectionObserver === 'undefined')
+  // The editor mounts only the cards in view, so a mounted card shows its body
+  // at once; it unloads only while the page is hidden or the view disposed.
+  const [visible, setVisible] = React.useState(() => typeof document === 'undefined' || document.visibilityState !== 'hidden')
   React.useEffect(() => {
     const element = root.current
     if (!element) return
     const document = element.ownerDocument
-    const Observer = document.defaultView?.IntersectionObserver
-    let intersecting = !Observer
     let active = true
-    const update = (): void => { if (active) setVisible(props.owner.isActive() && intersecting && document.visibilityState !== 'hidden') }
-    const observer = Observer ? new Observer(records => {
-      const record = records.find(record => record.target === element)
-      if (record) intersecting = record.isIntersecting
-      update()
-    }, { root: element.closest('.canvas-root'), rootMargin: '120px' }) : null
-    observer?.observe(element)
+    const update = (): void => { if (active) setVisible(props.owner.isActive() && document.visibilityState !== 'hidden') }
     document.addEventListener('visibilitychange', update)
-    const cleanup = (): void => { active = false; observer?.disconnect(); document.removeEventListener('visibilitychange', update) }
+    const cleanup = (): void => { active = false; document.removeEventListener('visibilitychange', update) }
     const offOwner = props.owner.onDispose(() => { update(); cleanup() })
     update()
     return () => { cleanup(); offOwner() }
