@@ -6,6 +6,45 @@ This repository owns the plugin’s interface, behavior, dependencies, schemas, 
 
 Valley ships this core plugin as a verified release artifact in its application resources and copies that exact package into the realm's `.valley/plugins/packages/core/canvas/` when the realm opens, replacing the copy whenever the bundled release differs; never edit that copy by hand. Core and external installations run with the same sandbox, permissions, and SDK/IPC contract. Ordinary realm documents and saved plugin data (`.valley/plugins/data/canvas/`) keep their existing locations.
 
+## Using the board
+
+### Shortcuts
+
+`Mod` is Cmd on macOS and Ctrl elsewhere.
+
+| Action | Input |
+| --- | --- |
+| Pan | Scroll; drag with the middle or right button; hold Space and drag; Ctrl-drag on macOS; two fingers on a touch screen |
+| Zoom | `Mod`+scroll or pinch; the zoom buttons; smart zoom (two-finger double tap on a Mac trackpad) |
+| Zoom to fit / to selection | Shift+1 / Shift+2, or the controls and the selection menu |
+| Select | Click; Shift-click adds or removes a card or a connection; drag on the board for a marquee, Shift-drag to toggle what it covers |
+| Select all | `Mod`+A |
+| Move | Drag; Shift keeps one axis; arrow keys move one grid step, Shift+arrow five |
+| Duplicate | Drag with Alt (macOS) or Ctrl (elsewhere), toggled live while dragging; `Mod`+D |
+| Drag without snapping | Hold Ctrl (macOS) or Alt (elsewhere) |
+| Resize | Drag an edge or a corner; Shift keeps the shape; double-click the top or bottom edge of a text card to fit its height, a side to the narrowest width that wraps no more |
+| Connect | Drag from the dot on a card side; release onto empty space to add a card or a note there |
+| Edit | Double-click a card, Enter with one card selected; click a selected connection to edit its label |
+| Create | Double-click the board for a card; `Mod`-drag a rectangle and pick a kind; right-click the board; drag a button from the bottom toolbar |
+| Copy, cut, paste | `Mod`+C, `Mod`+X, `Mod`+V (pastes at the centre of the view) |
+| Delete | Delete or Backspace (cards and connections together) |
+| Cancel | Escape |
+
+### Mechanics
+
+- The view eases to its target (zoom buttons, fit, zoom to selection, a classic mouse wheel); trackpad scrolling and pinching follow the fingers. Zooming in keeps the point under the pointer, zooming out keeps the centre of the view.
+- Fitting leaves a margin of 10% of the board on each axis and never zooms past 100%. A board reopens where it was left, read-only state included; a new board is fitted.
+- Grid snap moves the whole selection by its bounding box, so cards keep their offsets to each other. Object snap aligns the start, centre and end lines of the moving cards with those of cards in view within 15 screen pixels, for dragging, resizing and placing a new card, and draws the matched points.
+- Holding a dragged card, a resize, a connection or a new card near the edge of the pane scrolls the board.
+- A marquee selects every card it touches and a group only when it holds the whole group. Groups are always drawn behind cards, larger groups behind smaller ones; dragged cards come to the front.
+- A connection snaps to the nearest side of a card within 15 screen pixels. Dropped onto empty space, it offers a new card, a note, and the notes its source note links to; the new card faces back to the source.
+- Image and video cards take their file's shape; an audio card the player's height. Several dropped files are laid out by name, ten to a row.
+- Positions and sizes are written as whole numbers, cards and connections in a stable field order with both connection sides, so the file stays tidy for other JSON Canvas editors. Quick successive edits, such as a burst of arrow-key moves, are one undo step.
+
+### Values awaiting live measurement
+
+These come from the best available source and are kept as named constants until measured against a running board: wheel pan factor (1), animation end threshold (0.001 log2 zoom), connection lead (arrowhead length × zoom factor), connection control distance (half the distance, 30–400), arrowhead rotation, side anchor (side midpoint), nearest-side choice and default side, snap anchors (start, centre, end), drag threshold (3 px), id format (16 hex characters), file layout, default connection ends, video hosts (YouTube, Vimeo), group body click, connection follow, connection snap distance (15 px), drop layout origin, audio height (42), edge label height (20) and undo coalescing (250 ms).
+
 ## Package
 
 - `manifest.json`: readable English identity, version, and paired `author` / `authorUrl` arrays.
