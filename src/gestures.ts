@@ -49,7 +49,7 @@ const cloneKey = (e: { altKey: boolean; ctrlKey: boolean }): boolean => isMac ? 
 /** Holding this key suspends snapping (⌃ on macOS, Alt elsewhere). */
 const noSnapKey = (e: { altKey: boolean; ctrlKey: boolean }): boolean => isMac ? e.ctrlKey : e.altKey
 const modKey = (e: { metaKey: boolean; ctrlKey: boolean }): boolean => isMac ? e.metaKey : e.ctrlKey
-/** The right button, or Ctrl+click on macOS: drags the board, a plain press opens the context menu. */
+/** The right button, or Ctrl+click on macOS: only the context menu, opened by its own event (on the press on macOS). */
 const contextButton = (e: { button: number; ctrlKey: boolean }): boolean => e.button === 2 || (isMac && e.button === 0 && e.ctrlKey)
 
 /**
@@ -93,7 +93,7 @@ const sampleOf = (e: React.PointerEvent | PointerSample): PointerSample => ({
 
 type Interaction =
   /** `context`: started by the right button (or ⌃-click); a press without a drag still opens the menu. */
-  | { type: 'pan'; startScreen: Point; origin: Viewport; context?: { client: Point; target: Element | null; moved: boolean; menu: boolean } }
+  | { type: 'pan'; startScreen: Point; origin: Viewport }
   | { type: 'marquee'; startScreen: Point; toggle: boolean; start: Set<string> }
   | {
       type: 'drag'
@@ -138,14 +138,13 @@ interface GestureOptions {
   /** A new connection was dropped on empty board at `world`: offer what to connect it to; call `done` when the menu closes. */
   onConnectDrop(from: { node: string; side: EdgeSide }, world: Point, client: Point, done: () => void): void
   /** A right-press that did not drag the board: open the context menu it held back. */
-  onContextMenuAt(target: Element | null, client: Point): void
   /** The width/height ratio a card's resize keeps (a picture's natural shape), or null. */
   aspectRatioOf(node: CanvasNode): number | null
   /** Whether a menu this editor opened is still showing. */
   menuOpen(): boolean
 }
 
-export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, selection, setModelBoth, apply, pushUndo, scheduleSave, addOfKind, onCreateRect, onConnectDrop, onContextMenuAt, aspectRatioOf, menuOpen }: GestureOptions) {
+export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, selection, setModelBoth, apply, pushUndo, scheduleSave, addOfKind, onCreateRect, onConnectDrop, aspectRatioOf, menuOpen }: GestureOptions) {
   const { viewportRef, spaceRef, localPoint, worldAt, setViewport, panViewport, viewportSize } = viewport
   const { selectionRef, editingRef, selectedEdgeRef, extraEdgesRef, replaceSelection, expandWithGroups, setSelectedEdge, setExtraEdges, setEditingId, setEditingEdgeLabel } = selection
   const [marquee, setMarquee] = React.useState<{ x: number; y: number; width: number; height: number } | null>(null)
@@ -161,8 +160,6 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
   const setInteraction = (value: Interaction | null): void => { interactionRef.current = value; setInteracting(value !== null) }
   const gestureStartRef = React.useRef<CanvasData>(modelRef.current)
   const lastSampleRef = React.useRef<PointerSample | null>(null)
-  /** Set by a right-drag of the board so the context menu that follows the release stays closed. */
-  const suppressMenuRef = React.useRef(false)
 
   /** The world rect the pane shows, or null while its size is unknown. */
   const visibleWorld = (): Rect | null => {
@@ -178,21 +175,15 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
     return { snapToGrid: Boolean(s.snapToGrid), snapToObjects: s.snapToObjects !== false }
   }
 
-  const startPan = (screen: Point, context?: { client: Point; target: Element | null }): void => {
-    setInteraction({ type: 'pan', startScreen: screen, origin: viewportRef.current, ...(context ? { context: { ...context, moved: false, menu: false } } : {}) })
-    if (!context) setPanning(true)
+  const startPan = (screen: Point): void => {
+    setInteraction({ type: 'pan', startScreen: screen, origin: viewportRef.current })
+    setPanning(true)
   }
 
   // ── Gesture: background pointer down ─────────────────────────────────────────
   const onRootPointerDown = (e: React.PointerEvent): void => {
-    if (e.button !== 0 && e.button !== 1 && e.button !== 2) return
+    if ((e.button !== 0 && e.button !== 1) || contextButton(e)) return
     const screen = localPoint(e.clientX, e.clientY)
-    if (contextButton(e)) {
-      suppressMenuRef.current = false
-      capturePointer(rootRef.current, e.pointerId)
-      startPan(screen, { client: { x: e.clientX, y: e.clientY }, target: e.target as Element })
-      return
-    }
     setEditingId(null)
     setEditingEdgeLabel(null)
     rootRef.current?.focus()
@@ -223,8 +214,7 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
   }
 
   const onEdgePointerDown = (e: React.PointerEvent, edge: CanvasEdge): void => {
-    if (e.button === 2 || (isMac && e.button === 0 && e.ctrlKey)) { onRootPointerDown(e); return }
-    if (e.button !== 0) return
+    if (e.button !== 0 || contextButton(e)) return
     e.stopPropagation()
     rootRef.current?.focus()
     setEditingEdgeLabel(null)
@@ -255,7 +245,6 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
     if (contextButton(e)) {
       e.stopPropagation()
       if (!selectionRef.current.has(node.id)) { replaceSelection(new Set([node.id])); setSelectedEdge(null) }
-      onRootPointerDown(e)
       return
     }
     if (spaceRef.current || e.button === 1) {
@@ -418,11 +407,6 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
       return
     }
     if (it.type === 'pan') {
-      if (it.context && !it.context.moved) {
-        if (Math.hypot(screen.x - it.startScreen.x, screen.y - it.startScreen.y) < MOVE_THRESHOLD) return
-        it.context.moved = true
-        setPanning(true)
-      }
       setViewport({ ...it.origin, x: it.origin.x + (screen.x - it.startScreen.x), y: it.origin.y + (screen.y - it.startScreen.y) })
       return
     }
@@ -568,11 +552,7 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
     if (draggingIds.size) setDraggingIds(new Set())
     setPanning(false)
     if (!it) return
-    if (it.type === 'pan') {
-      if (it.context?.moved) suppressMenuRef.current = true
-      else if (it.context?.menu) onContextMenuAt(it.context.target, it.context.client)
-      return
-    }
+    if (it.type === 'pan') return
     if (it.type === 'edge') {
       if (it.wasSelected && !readOnlyRef.current) setEditingEdgeLabel(it.edge.id)
       return
@@ -655,21 +635,6 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
     }
   }
 
-  /**
-   * The context menu event: held back while a right-press may still become a
-   * board drag (macOS sends it on press), swallowed after one. True when the
-   * caller must not open its menu now.
-   */
-  const deferContextMenu = (): boolean => {
-    const it = interactionRef.current
-    if (it?.type === 'pan' && it.context) {
-      if (!it.context.moved) it.context.menu = true
-      return true
-    }
-    if (suppressMenuRef.current) { suppressMenuRef.current = false; return true }
-    return false
-  }
-
   const cancelInteraction = (): void => {
     const interaction = interactionRef.current
     if (interaction?.type === 'drag' || interaction?.type === 'resize') setModelBoth(gestureStartRef.current)
@@ -682,5 +647,5 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
   // A card press that has neither moved nor duplicated has changed nothing; its release can land outside the Canvas
   // (a sidebar opening under the pointer), and a buttonless move already ends it.
   const isInteracting = (): boolean => { const it = interactionRef.current; return it !== null && !(it.type === 'drag' && !it.engaged && !it.cloned) }
-  return { interacting, isInteracting, marquee, preview, setPreview, ghost, snapGuides, draggingIds, panning, onRootPointerDown, onRootPointerMove, onRootPointerUp, onNodePointerDown, onResizeStart, onConnectStart, onReconnect, onCreateStart, onEdgePointerDown, cancelInteraction, deferContextMenu }
+  return { interacting, isInteracting, marquee, preview, setPreview, ghost, snapGuides, draggingIds, panning, onRootPointerDown, onRootPointerMove, onRootPointerUp, onNodePointerDown, onResizeStart, onConnectStart, onReconnect, onCreateStart, onEdgePointerDown, cancelInteraction }
 }

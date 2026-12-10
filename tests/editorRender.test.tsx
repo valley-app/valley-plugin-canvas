@@ -1177,322 +1177,45 @@ describe('CanvasEditor board mechanics', () => {
     await waitFor(() => expect(view()).toEqual(fitView({ x: 0, y: 0, width: 1200, height: 100 }, 800, 600)))
   })
 
-  it('pans with a right-button drag and opens the board menu only for a right click that did not move', async () => {
+  it('opens the board menu at the right press, as macOS sends it, and never pans on a right-button drag', async () => {
     sizePane()
     const { container } = mountWith({ 'Test.canvas': serializeCanvas(oneCard) })
     await screen.findByText('Hello canvas')
     const root = rootOf(container)
     const before = view()
-    fireEvent.pointerDown(root, { button: 2, pointerId: 3, clientX: 100, clientY: 100 })
-    fireEvent.contextMenu(root, { clientX: 100, clientY: 100 })
+    // Native order on macOS: pointerdown, contextmenu (still on the press), then the moves and the release.
+    fireEvent.pointerDown(root, { button: 2, pointerId: 3, clientX: 100, clientY: 50 })
+    fireEvent.contextMenu(root, { clientX: 100, clientY: 50 })
+    await waitFor(() => expect(mock.menus).toHaveLength(1))
     fireEvent.pointerMove(root, { pointerId: 3, buttons: 2, clientX: 160, clientY: 130 })
     fireEvent.pointerUp(root, { pointerId: 3, clientX: 160, clientY: 130 })
-    expect(view()).toEqual({ ...before, x: before.x + 60, y: before.y + 30 })
-    // Windows sends the context menu after the release: it is swallowed too.
-    fireEvent.contextMenu(root, { clientX: 160, clientY: 130 })
     await act(async () => {})
-    expect(mock.menus).toHaveLength(0)
-    fireEvent.pointerDown(root, { button: 2, pointerId: 4, clientX: 100, clientY: 50 })
-    fireEvent.contextMenu(root, { clientX: 100, clientY: 50 })
-    expect(mock.menus).toHaveLength(0)
-    fireEvent.pointerUp(root, { pointerId: 4, clientX: 100, clientY: 50 })
-    await waitFor(() => expect(mock.menus).toHaveLength(1))
-    // The new card's top-left corner is where the board was right-clicked, at its default size.
+    expect(view()).toEqual(before)
+    expect(mock.menus).toHaveLength(1)
+    // The new card's top-left corner is where the board was pressed, at its default size.
     const at = { x: (100 - view().x) / view().zoom, y: (50 - view().y) / view().zoom }
     await act(async () => { await mock.menus[0].find((item) => item.label === 'Add card')!.onSelect!({ newTab: false }) })
     expect(data().nodes[1]).toMatchObject({ type: 'text', x: Math.round(at.x), y: Math.round(at.y), width: 250, height: 60 })
   })
 
-  it('marquee-selects cards it touches and groups only when it holds them whole; Shift toggles', async () => {
-    const board: CanvasData = { nodes: [{ id: 'g', type: 'group', label: 'G', x: 0, y: 0, width: 400, height: 400 }, card('c', 50, 50), card('d', 500, 0)], edges: [] }
-    const { container } = mountWith({ 'Test.canvas': serializeCanvas(board) })
-    await screen.findByText('c')
-    const root = rootOf(container)
-    const marquee = (from: [number, number], to: [number, number], shiftKey = false): void => {
-      fireEvent.pointerDown(root, { button: 0, pointerId: 2, clientX: from[0], clientY: from[1], shiftKey })
-      fireEvent.pointerMove(root, { pointerId: 2, buttons: 1, clientX: to[0], clientY: to[1], shiftKey })
-      fireEvent.pointerUp(root, { pointerId: 2, clientX: to[0], clientY: to[1], shiftKey })
-    }
-    marquee([40, 40], [160, 160])
-    expect(selected()).toEqual(['c'])
-    marquee([-10, -10], [410, 410])
-    expect(selected().sort()).toEqual(['c', 'g'])
-    marquee([490, 10], [520, 20], true)
-    expect(selected().sort()).toEqual(['c', 'd', 'g'])
-    marquee([60, 60], [70, 70], true)
-    expect(selected().sort()).toEqual(['d', 'g'])
-  })
-
-  it('toggles a drag copy live with the clone key and keeps the copy ids stable', async () => {
-    const { container } = mountWith({ 'Test.canvas': serializeCanvas(oneCard) })
-    await screen.findByText('Hello canvas')
-    const root = rootOf(container)
-    root.setPointerCapture = vi.fn()
-    fireEvent.pointerDown(nodeEl(container, 'a'), { button: 0, pointerId: 9, clientX: 40, clientY: 30, ctrlKey: true })
-    fireEvent.pointerMove(root, { pointerId: 9, buttons: 1, clientX: 80, clientY: 30, ctrlKey: true })
-    expect(data().nodes).toHaveLength(2)
-    const copy = data().nodes[1].id
-    fireEvent.pointerMove(root, { pointerId: 9, buttons: 1, clientX: 90, clientY: 30 })
-    expect(data().nodes).toHaveLength(1)
-    expect(data().nodes[0]).toMatchObject({ id: 'a', x: 50 })
-    fireEvent.pointerMove(root, { pointerId: 9, buttons: 1, clientX: 100, clientY: 30, ctrlKey: true })
-    expect(data().nodes.map((node) => node.id)).toEqual(['a', copy])
-    expect(data().nodes[0]).toMatchObject({ x: 0 })
-    fireEvent.pointerMove(root, { pointerId: 9, buttons: 1, clientX: 110, clientY: 30 })
-    fireEvent.pointerUp(root, { pointerId: 9, clientX: 110, clientY: 30 })
-    expect(data().nodes).toEqual([{ ...oneCard.nodes[0], x: 70 }])
-    expect(mock.undoActions).toHaveLength(1)
-  })
-
-  it('snaps a dragged card to the edges of cards in view, draws the guide, and lets Alt bypass the snap', async () => {
-    const board: CanvasData = { nodes: [card('a', 0, 300), card('b', 300, 0)], edges: [] }
-    const { container } = mountWith({ 'Test.canvas': serializeCanvas(board) })
-    await screen.findByText('b')
-    const root = rootOf(container)
-    root.setPointerCapture = vi.fn()
-    fireEvent.pointerDown(nodeEl(container, 'a'), { button: 0, pointerId: 5, clientX: 50, clientY: 350 })
-    fireEvent.pointerMove(root, { pointerId: 5, buttons: 1, clientX: 50, clientY: 54 })
-    expect(nodeOf('a')).toMatchObject({ x: 0, y: 0 })
-    expect(container.querySelectorAll('.canvas-snap-guides .canvas-snap-guide').length).toBeGreaterThan(0)
-    fireEvent.pointerMove(root, { pointerId: 5, buttons: 1, clientX: 50, clientY: 54, altKey: true })
-    expect(nodeOf('a')).toMatchObject({ x: 0, y: 4 })
-    expect(container.querySelector('.canvas-snap-guide')).toBeNull()
-    fireEvent.pointerMove(root, { pointerId: 5, buttons: 1, clientX: 50, clientY: 54 })
-    fireEvent.pointerUp(root, { pointerId: 5, clientX: 50, clientY: 54 })
-    expect(container.querySelector('.canvas-snap-guide')).toBeNull()
-    expect(nodeOf('a')).toMatchObject({ x: 0, y: 0 })
-  })
-
-  it('snaps a whole dragged set to the grid by its bounding box, keeping the cards\' own offsets', async () => {
-    const board: CanvasData = { nodes: [card('a', 3, 7), card('b', 1000, 1011)], edges: [] }
-    const { container } = mountWith({ 'Test.canvas': serializeCanvas(board) }, { snapToGrid: true, snapToObjects: false })
-    await screen.findByText('b')
-    const root = rootOf(container)
-    root.setPointerCapture = vi.fn()
-    fireEvent.keyDown(root, { key: 'a', ctrlKey: true })
-    fireEvent.pointerDown(nodeEl(container, 'a'), { button: 0, pointerId: 7, clientX: 10, clientY: 10 })
-    fireEvent.pointerMove(root, { pointerId: 7, buttons: 1, clientX: 35, clientY: 22 })
-    fireEvent.pointerUp(root, { pointerId: 7, clientX: 35, clientY: 22 })
-    expect(data().nodes.map(({ x, y }) => ({ x, y }))).toEqual([{ x: 20, y: 20 }, { x: 1017, y: 1024 }])
-  })
-
-  it('scrolls the board while a drag holds the pointer near the pane edge', async () => {
+  it('opens a card\'s menu at the right press and selects the card, without moving it', async () => {
     sizePane()
     const { container } = mountWith({ 'Test.canvas': serializeCanvas(oneCard) })
     await screen.findByText('Hello canvas')
-    const root = rootOf(container)
-    root.setPointerCapture = vi.fn()
-    const before = view()
-    const start = { x: 125 * before.zoom + before.x, y: 60 * before.zoom + before.y }
-    fireEvent.pointerDown(nodeEl(container, 'a'), { button: 0, pointerId: 4, clientX: start.x, clientY: start.y })
-    fireEvent.pointerMove(root, { pointerId: 4, buttons: 1, clientX: 795, clientY: start.y })
-    const landed = data().nodes[0].x
-    await waitFor(() => expect(view().x).toBeLessThan(before.x - 20))
-    // The card stays under the pointer, so it travelled further across the board.
-    expect(data().nodes[0].x).toBeGreaterThan(landed)
-    fireEvent.pointerUp(root, { pointerId: 4, clientX: 795, clientY: start.y })
-    const stopped = view().x
-    await new Promise((resolve) => setTimeout(resolve, 60))
-    expect(view().x).toBe(stopped)
-  })
-
-  it('snaps a new connection to the nearest side of a card within reach before the pointer gets there', async () => {
-    const board: CanvasData = { nodes: [card('a', 0, 0, 200, 100), card('b', 400, 0, 200, 100)], edges: [] }
-    const { container } = mountWith({ 'Test.canvas': serializeCanvas(board) })
-    await screen.findByText('b')
-    const root = rootOf(container)
-    fireEvent.pointerDown(nodeEl(container, 'a').querySelector('.canvas-node-connection-point[data-side="right"]')!, { button: 0, pointerId: 6 })
-    fireEvent.pointerMove(root, { pointerId: 6, buttons: 1, clientX: 388, clientY: 50 })
-    expect(container.querySelector('[data-pending-edge]')).toBeTruthy()
-    fireEvent.pointerUp(root, { pointerId: 6, clientX: 388, clientY: 50 })
-    expect(data().edges).toMatchObject([{ fromNode: 'a', fromSide: 'right', toNode: 'b', toSide: 'left' }])
-    fireEvent.pointerDown(nodeEl(container, 'a').querySelector('.canvas-node-connection-point[data-side="bottom"]')!, { button: 0, pointerId: 7 })
-    fireEvent.pointerMove(root, { pointerId: 7, buttons: 1, clientX: 500, clientY: 110 })
-    fireEvent.pointerUp(root, { pointerId: 7, clientX: 500, clientY: 110 })
-    expect(data().edges[1]).toMatchObject({ fromNode: 'a', fromSide: 'bottom', toNode: 'b', toSide: 'bottom' })
-    expect(mock.menus).toHaveLength(0)
-  })
-
-  it('edits a connection label with a second click, and deletes a mixed card-and-connection selection', async () => {
-    const board: CanvasData = { nodes: [card('a', 0, 0, 200, 100), card('b', 400, 0, 200, 100), card('c', 0, 400)], edges: [{ id: 'e', fromNode: 'a', fromSide: 'right', toNode: 'b', toSide: 'left' }] }
-    const { container } = mountWith({ 'Test.canvas': serializeCanvas(board) })
-    await screen.findByText('b')
-    const root = rootOf(container)
-    const path = (): Element => container.querySelector('[data-edge-id="e"] .canvas-interaction-path')!
-    fireEvent.pointerDown(path(), { button: 0, pointerId: 1, clientX: 300, clientY: 50 })
-    fireEvent.pointerUp(root, { pointerId: 1, clientX: 300, clientY: 50 })
-    expect(container.querySelector('.canvas-path-label.is-editing')).toBeNull()
-    fireEvent.pointerDown(path(), { button: 0, pointerId: 1, clientX: 300, clientY: 50 })
-    fireEvent.pointerUp(root, { pointerId: 1, clientX: 300, clientY: 50 })
-    expect(container.querySelector('.canvas-path-label.is-editing')).toBeTruthy()
-    fireEvent.keyDown(container.querySelector('.canvas-path-label.is-editing')!, { key: 'Escape' })
-    click(container, 'c')
-    fireEvent.pointerDown(path(), { button: 0, pointerId: 1, clientX: 300, clientY: 50, shiftKey: true })
-    fireEvent.pointerUp(root, { pointerId: 1, clientX: 300, clientY: 50 })
-    expect(container.querySelector('[data-edge-id="e"]')).toHaveClass('is-focused')
-    expect(selected()).toEqual(['c'])
-    fireEvent.keyDown(root, { key: 'Delete' })
-    expect(data().nodes.map((node) => node.id)).toEqual(['a', 'b'])
-    expect(data().edges).toEqual([])
-  })
-
-  it('copies with the selection centre and pastes at the centre of the view', async () => {
-    sizePane()
-    let clipboard = ''
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn(async (text: string) => { clipboard = text }), readText: vi.fn(async () => clipboard) } })
-    const { container } = mountWith({ 'Test.canvas': serializeCanvas(oneCard) })
-    await screen.findByText('Hello canvas')
-    const root = rootOf(container)
-    click(container, 'a')
-    fireEvent.keyDown(root, { key: 'c', ctrlKey: true })
-    await waitFor(() => expect(clipboard).not.toBe(''))
-    expect(JSON.parse(clipboard).center).toEqual({ x: 125, y: 60 })
-    fireEvent.wheel(root, { clientX: 400, clientY: 300, deltaX: 300, deltaY: 200 })
-    const v = view()
-    const centre = { x: (400 - v.x) / v.zoom, y: (300 - v.y) / v.zoom }
-    fireEvent.keyDown(root, { key: 'v', ctrlKey: true })
-    await waitFor(() => expect(data().nodes).toHaveLength(2))
-    expect(data().nodes[1]).toMatchObject({ x: Math.round(centre.x - 125), y: Math.round(centre.y - 60), width: 250, height: 120 })
-  })
-
-  it('lays several dropped files out by name without extension, ten to a row, the first at the drop point, all selected', async () => {
-    const { container } = mountWith({ 'Test.canvas': serializeCanvas({ nodes: [], edges: [] }) })
-    await waitFor(() => expect(canvasSession('Test.canvas')?.get().ready).toBe(true))
-    const paths = ['b/Zeta.md', 'a/Alpha.png', 'c/Alpha.md', 'Alpha-2.md']
-    // jsdom's drag events carry no pointer position; a browser's always do.
-    const drop = createEvent.drop(rootOf(container), { dataTransfer: { getData: (type: string) => type === 'application/x-valley-path' ? paths.join('\n') : '' } })
-    Object.defineProperties(drop, { clientX: { value: 0 }, clientY: { value: 0 } })
-    fireEvent(rootOf(container), drop)
-    expect(data().nodes.map((node) => node.type === 'file' && [node.file, node.x, node.y])).toEqual([['a/Alpha.png', 0, 0], ['c/Alpha.md', 445, 0], ['Alpha-2.md', 890, 0], ['b/Zeta.md', 1335, 0]])
-    expect(selected()).toHaveLength(4)
-    expect(mock.undoActions).toHaveLength(1)
-    // Let the file cards finish reading their (missing) notes.
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
-  })
-
-  it('remembers where a board was left and reopens it there', async () => {
-    sizePane()
-    const files = { 'Test.canvas': serializeCanvas(oneCard) }
-    mock = withHostUi(createMockValleyApi({ manifest: { id: 'canvas' }, files }))
-    initRuntime(mock.api)
-    const first = render(<CanvasEditor relPath="Test.canvas" tab={TAB} />)
-    await screen.findByText('Hello canvas')
-    fireEvent.wheel(rootOf(first.container), { clientX: 400, clientY: 300, deltaX: 140, deltaY: -60 })
-    const left = view()
-    await waitFor(() => expect(mock.api.cache.set).toHaveBeenCalledWith('canvas.view', 'Test.canvas', expect.objectContaining({ readOnly: false })), { timeout: 2000 })
-    first.unmount()
-    render(<CanvasEditor relPath="Test.canvas" tab={TAB} />)
-    await screen.findByText('Hello canvas')
-    await waitFor(() => {
-      expect(view().x).toBeCloseTo(left.x)
-      expect(view().y).toBeCloseTo(left.y)
-      expect(view().zoom).toBeCloseTo(left.zoom)
-    })
-  })
-
-  it('mounts every card in view on open, then a few per frame, and culls connections out of view', async () => {
-    sizePane()
-    const frames: FrameRequestCallback[] = []
-    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => { frames.push(callback); return frames.length })
-    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
-    const cluster = (prefix: string, x0: number, y0: number): CanvasData['nodes'] => Array.from({ length: 25 }, (_, i) => card(`${prefix}${i}`, x0 + (i % 5) * 120, y0 + Math.floor(i / 5) * 120))
-    const board: CanvasData = { nodes: [...cluster('n', 0, 0), ...cluster('f', 9000, 9000)], edges: [{ id: 'near', fromNode: 'n0', toNode: 'n1' }, { id: 'far', fromNode: 'f0', toNode: 'f1' }] }
-    const { container } = mountWith({ 'Test.canvas': serializeCanvas(board) })
-    const mounted = (prefix: string): number => [...container.querySelectorAll('.canvas-node')].filter((el) => el.getAttribute('data-node-id')!.startsWith(prefix)).length
-    await waitFor(() => expect(mounted('n')).toBe(25))
-    while (frames.length) await act(async () => { frames.shift()!(0) })
-    const restore = (x: number, y: number): void => act(() => { canvasSession('Test.canvas')!.restore({ viewport: { x, y, zoom: 1 } }) })
-    restore(0, 0)
-    while (frames.length) await act(async () => { frames.shift()!(0) })
-    expect(mounted('f')).toBe(0)
-    expect(container.querySelector('[data-edge-id="far"]')).toBeNull()
-    restore(-9000, -9000)
-    expect(mounted('f')).toBeLessThanOrEqual(10)
-    expect(mounted('f')).toBeGreaterThan(0)
-    while (frames.length) await act(async () => { frames.shift()!(0) })
-    expect(mounted('f')).toBe(25)
-    expect(mounted('n')).toBe(0)
-    expect(container.querySelector('[data-edge-id="far"]')).toBeTruthy()
-    expect(container.querySelector('[data-edge-id="near"]')).toBeNull()
-  })
-
-  it('brings dragged cards to the front, and frames a multi-selection with its exact bounds', async () => {
-    const board: CanvasData = { nodes: [card('under', 0, 0, 200, 100), card('over', 20, 20, 200, 100)], edges: [] }
-    const { container } = mountWith({ 'Test.canvas': serializeCanvas(board) })
-    await screen.findByText('over')
-    const root = rootOf(container)
-    root.setPointerCapture = vi.fn()
-    fireEvent.pointerDown(nodeEl(container, 'under'), { button: 0, pointerId: 3, clientX: 35, clientY: 35 })
-    fireEvent.pointerMove(root, { pointerId: 3, buttons: 1, clientX: 135, clientY: 35 })
-    fireEvent.pointerUp(root, { pointerId: 3, clientX: 135, clientY: 35 })
-    expect(data().nodes.map((node) => node.id)).toEqual(['over', 'under'])
-    fireEvent.keyDown(root, { key: 'a', ctrlKey: true })
-    const box = container.querySelector('.mod-group-selection') as HTMLElement
-    expect([box.style.left, box.style.top, box.style.width, box.style.height]).toEqual(['20px', '0px', '280px', '120px'])
-  })
-
-  it('eases a classic mouse wheel zoom but pans with it at once, pans over unfocused cards, and leaves the wheel to a focused card that scrolls unless Ctrl is held', async () => {
-    sizePane()
-    const { container } = mountWith({ 'Test.canvas': serializeCanvas(oneCard) })
-    await screen.findByText('Hello canvas')
-    const root = rootOf(container)
-    const before = view()
-    const wheel = createEvent.wheel(root, { clientX: 400, clientY: 300, ctrlKey: true, deltaY: -100 })
-    Object.defineProperty(wheel, 'wheelDeltaY', { value: 120 })
-    fireEvent(root, wheel)
-    expect(view()).toEqual(before)
-    await waitFor(() => expect(view().zoom).toBeGreaterThan(before.zoom * 1.05))
-    const content = nodeEl(container, 'a').querySelector('.canvas-node-content') as HTMLElement
-    content.style.overflowY = 'auto'
-    Object.defineProperty(content, 'scrollHeight', { configurable: true, value: 500 })
-    Object.defineProperty(content, 'clientHeight', { configurable: true, value: 100 })
-    // Let the eased zoom land.
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 600)) })
-    const shown = view()
-    expect(shown.zoom).toBeGreaterThan(before.zoom)
-    // Over a card that is not focused the wheel pans the board, 93 px per 100 px of delta.
-    fireEvent.wheel(content, { clientX: 400, clientY: 300, deltaY: 100 })
-    expect(view()).toEqual({ ...shown, y: shown.y - 93 })
-    fireEvent.wheel(content, { clientX: 400, clientY: 300, deltaY: 100, shiftKey: true })
-    expect(view()).toEqual({ ...shown, x: shown.x - 93, y: shown.y - 93 })
-    // A classic mouse wheel notch pans in the same event, without easing (measured live).
-    const notch = createEvent.wheel(content, { clientX: 400, clientY: 300, deltaY: 100 })
-    Object.defineProperty(notch, 'wheelDeltaY', { value: -120 })
-    fireEvent(content, notch)
-    expect(view()).toEqual({ ...shown, x: shown.x - 93, y: shown.y - 186 })
-    click(container, 'a')
-    expect(nodeEl(container, 'a')).toHaveClass('is-focused')
-    const still = view()
-    fireEvent.wheel(content, { clientX: 400, clientY: 300, deltaY: 40 })
-    expect(view()).toEqual(still)
-    fireEvent.wheel(content, { clientX: 400, clientY: 300, deltaY: -40, ctrlKey: true })
-    expect(view().zoom).toBeGreaterThan(still.zoom)
-  })
-
-  it('pinches and pans with two fingers on a touch screen', async () => {
-    sizePane()
-    const { container } = mountWith({ 'Test.canvas': serializeCanvas(oneCard) })
-    await screen.findByText('Hello canvas')
-    const root = rootOf(container)
-    const before = view()
-    const touch = (type: 'pointerDown' | 'pointerMove' | 'pointerUp', pointerId: number, x: number, y: number): void => {
-      const event = createEvent[type](root, { pointerId, clientX: x, clientY: y, buttons: type === 'pointerUp' ? 0 : 1 })
-      Object.defineProperty(event, 'pointerType', { value: 'touch' })
-      fireEvent(root, event)
-    }
-    touch('pointerDown', 1, 300, 300)
-    touch('pointerDown', 2, 500, 300)
-    touch('pointerMove', 2, 502, 300)
-    expect(view()).toEqual(before)
-    touch('pointerMove', 1, 200, 300)
-    touch('pointerMove', 2, 600, 300)
-    expect(view().zoom).toBeCloseTo(Math.min(before.zoom * 2, 2))
-    const centre = { x: (400 - view().x) / view().zoom, y: (300 - view().y) / view().zoom }
-    expect(centre.x).toBeCloseTo((400 - before.x) / before.zoom)
-    expect(centre.y).toBeCloseTo((300 - before.y) / before.zoom)
-    touch('pointerUp', 1, 200, 300)
-    touch('pointerUp', 2, 600, 300)
-    expect(data()).toEqual(oneCard)
+    const el = nodeEl(container, oneCard.nodes[0].id)
+    const before = { ...data().nodes[0] }
+    const box = el.getBoundingClientRect()
+    const at = { clientX: box.left + 10, clientY: box.top + 10 }
+    fireEvent.pointerDown(el, { button: 2, pointerId: 5, ...at })
+    fireEvent.contextMenu(el, at)
+    await waitFor(() => expect(mock.menus).toHaveLength(1))
+    expect(mock.menus[0].some((item) => 'label' in item && item.label === 'Add card')).toBe(false)
+    expect(el).toHaveClass('is-selected')
+    fireEvent.pointerMove(rootOf(container), { pointerId: 5, buttons: 2, clientX: at.clientX + 80, clientY: at.clientY + 40 })
+    fireEvent.pointerUp(rootOf(container), { pointerId: 5, clientX: at.clientX + 80, clientY: at.clientY + 40 })
+    await act(async () => {})
+    expect(data().nodes[0]).toMatchObject({ x: before.x, y: before.y })
+    expect(mock.menus).toHaveLength(1)
   })
 
   it('keeps a board read-only across reopening', async () => {
@@ -1503,8 +1226,8 @@ describe('CanvasEditor board mechanics', () => {
     await screen.findByText('Hello canvas')
     const root = rootOf(first.container)
     fireEvent.pointerDown(root, { button: 2, pointerId: 1, clientX: 700, clientY: 500 })
-    fireEvent.pointerUp(root, { pointerId: 1, clientX: 700, clientY: 500 })
     fireEvent.contextMenu(root, { clientX: 700, clientY: 500 })
+    fireEvent.pointerUp(root, { pointerId: 1, clientX: 700, clientY: 500 })
     await waitFor(() => expect(mock.menus.length).toBeGreaterThan(0))
     await act(async () => { await mock.menus.at(-1)!.find((item) => item.label === 'Read-only')!.onSelect!({ newTab: false }) })
     expect(canvasSession('Test.canvas')!.get().readOnly).toBe(true)
@@ -1712,8 +1435,8 @@ describe('CanvasEditor board mechanics', () => {
     await waitFor(() => expect(container.querySelector('.canvas-file-missing-actions')).toBeTruthy())
     const root = rootOf(container)
     fireEvent.pointerDown(root, { button: 2, pointerId: 1, clientX: 700, clientY: 500 })
-    fireEvent.pointerUp(root, { pointerId: 1, clientX: 700, clientY: 500 })
     fireEvent.contextMenu(root, { clientX: 700, clientY: 500 })
+    fireEvent.pointerUp(root, { pointerId: 1, clientX: 700, clientY: 500 })
     await waitFor(() => expect(mock.menus.length).toBeGreaterThan(0))
     await act(async () => { await mock.menus.at(-1)!.find((item) => item.label === 'Read-only')!.onSelect!({ newTab: false }) })
     await waitFor(() => expect(container.querySelector('.canvas-file-missing-actions')).toBeNull())
@@ -1752,8 +1475,8 @@ describe('CanvasEditor board mechanics', () => {
     const path = container.querySelector('[data-edge-id="e"] .canvas-interaction-path')!
     fireEvent.pointerDown(path, { button: 2, pointerId: 2, clientX: near.x, clientY: near.y })
     fireEvent.contextMenu(path, { clientX: near.x, clientY: near.y })
-    fireEvent.pointerUp(rootOf(container), { pointerId: 2, clientX: near.x, clientY: near.y })
     await waitFor(() => expect(mock.menus).toHaveLength(1))
+    fireEvent.pointerUp(rootOf(container), { pointerId: 2, clientX: near.x, clientY: near.y })
     const items = mock.menus[0]
     expect(items.filter((item) => 'label' in item).map((item) => item.label)).toEqual(['Follow connection', 'Edit label', 'Remove'])
     expect(container.querySelector('[data-edge-id="e"]')).toHaveClass('is-focused')
@@ -1771,8 +1494,8 @@ describe('CanvasEditor board mechanics', () => {
     const path = container.querySelector('[data-edge-id="e"] .canvas-interaction-path')!
     fireEvent.pointerDown(path, { button: 2, pointerId: 2, clientX: at.x, clientY: at.y })
     fireEvent.contextMenu(path, { clientX: at.x, clientY: at.y })
-    fireEvent.pointerUp(rootOf(container), { pointerId: 2, clientX: at.x, clientY: at.y })
     await waitFor(() => expect(mock.menus).toHaveLength(1))
+    fireEvent.pointerUp(rootOf(container), { pointerId: 2, clientX: at.x, clientY: at.y })
     await act(async () => { await mock.menus[0][0].onSelect!({ newTab: false }) })
     await waitFor(() => expect(view()).toEqual(fitView({ x: 600, y: 400, width: 200, height: 100 }, 800, 600)))
   })

@@ -607,7 +607,7 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
     apply(setNodeRect(modelRef.current, node.id, rect), uiText('auto.fd41e3156204'))
   }
 
-  const gestures = useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport: viewportState, selection: selectionState, setModelBoth, apply, pushUndo, scheduleSave, addOfKind, onCreateRect, onConnectDrop, onContextMenuAt: (target, client) => openContextMenu(target, client), aspectRatioOf, menuOpen: () => openMenus.current > 0 })
+  const gestures = useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport: viewportState, selection: selectionState, setModelBoth, apply, pushUndo, scheduleSave, addOfKind, onCreateRect, onConnectDrop, aspectRatioOf, menuOpen: () => openMenus.current > 0 })
   const { marquee, preview, ghost, snapGuides, draggingIds, panning, onRootPointerDown, onRootPointerMove, onRootPointerUp, onNodePointerDown, onResizeStart, onConnectStart, onCreateStart, onEdgePointerDown, cancelInteraction } = gestures
   interactionActive.current = gestures.isInteracting
   const Node = memoized(NodeView)
@@ -1066,7 +1066,7 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
   // ── Context menu ─────────────────────────────────────────────────────────────
   const onContextMenu = (e: React.MouseEvent): void => {
     e.preventDefault()
-    if (!isViewActive() || gestures.deferContextMenu()) return
+    if (!isViewActive()) return
     openContextMenu(e.target as Element, { x: e.clientX, y: e.clientY })
   }
   /** The menu for a card under `target`, or the board's own at `at` (client coordinates). */
