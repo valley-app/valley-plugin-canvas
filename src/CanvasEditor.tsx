@@ -1168,18 +1168,22 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
 
   // will-change only while the view moves (see WORLD_IDLE_MS), and the exact
   // zoom multiplier once it rests. will-change is set on the
-  // element directly: no render for the flag, and React never owns it.
+  // element directly: no render for the flag, and React never owns it. The
+  // timer runs on the board's own window: the plugin's global timers belong to
+  // a hidden controller frame, whose timers the browser delays by up to a second.
   const movedView = React.useRef(viewport)
-  const idleTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const idleTimer = React.useRef<{ win: Window; id: number } | null>(null)
+  const clearIdleTimer = (): void => { const t = idleTimer.current; if (t) t.win.clearTimeout(t.id); idleTimer.current = null }
   React.useLayoutEffect(() => {
     const world = worldRef.current
-    if (!world || movedView.current === viewport) return
+    const win = world?.ownerDocument.defaultView
+    if (!world || !win || movedView.current === viewport) return
     movedView.current = viewport
     world.style.willChange = 'transform'
-    clearTimeout(idleTimer.current)
-    idleTimer.current = setTimeout(() => { world.style.willChange = ''; setRestZoom(viewportRef.current.zoom) }, WORLD_IDLE_MS)
+    clearIdleTimer()
+    idleTimer.current = { win, id: win.setTimeout(() => { world.style.willChange = ''; setRestZoom(viewportRef.current.zoom) }, WORLD_IDLE_MS) }
   }, [viewport])
-  React.useEffect(() => () => clearTimeout(idleTimer.current), [])
+  React.useEffect(() => clearIdleTimer, [])
 
   const rootClass =
     'canvas-root' +

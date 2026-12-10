@@ -1455,6 +1455,28 @@ describe('CanvasEditor board mechanics', () => {
     expect(world.style.willChange).toBe('')
   })
 
+  it('times the idle board layer on the board\'s own window, not the plugin\'s global timers', async () => {
+    // A surface renders into another frame's document; that frame's timers run on time while the plugin's own may be delayed.
+    const frame = document.createElement('iframe')
+    document.body.appendChild(frame)
+    const win = frame.contentWindow as Window & typeof globalThis
+    const host = win.document.createElement('div')
+    win.document.body.appendChild(host)
+    mock = withHostUi(createMockValleyApi({ manifest: { id: 'canvas' }, files: { 'Test.canvas': serializeCanvas(oneCard) } }))
+    initRuntime(mock.api)
+    const { container, unmount } = render(<CanvasEditor relPath="Test.canvas" tab={TAB} />, { container: host })
+    await waitFor(() => expect(container.querySelector('.canvas-world')).not.toBeNull())
+    const world = container.querySelector('.canvas-world') as HTMLElement
+    const boardTimer = vi.spyOn(win, 'setTimeout')
+    fireEvent.wheel(container.querySelector('.canvas-root')!, { clientX: 400, clientY: 300, deltaX: 0, deltaY: 40 })
+    expect(world.style.willChange).toBe('transform')
+    expect(boardTimer.mock.calls.some(([, ms]) => ms === 200)).toBe(true)
+    await act(async () => { await new Promise((resolve) => win.setTimeout(resolve, 250)) })
+    expect(world.style.willChange).toBe('')
+    unmount()
+    frame.remove()
+  })
+
   it('restyles the board for the zoom in quarter-octave steps while a pinch zooms, and exactly once the view rests', async () => {
     sizePane()
     const { container } = mountWith({ 'Test.canvas': serializeCanvas(oneCard) })
