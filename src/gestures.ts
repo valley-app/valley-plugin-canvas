@@ -17,6 +17,7 @@ import {
   RESIZE_BAND,
   rectFromPoints,
   rectsIntersect,
+  pointInRect,
   screenToWorld,
   sideAnchor,
   snap as snapValue,
@@ -649,6 +650,16 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
       const label = it.type === 'resize' ? uiText('auto.fd41e3156204') : it.cloned ? 'Duplicate cards' : uiText('auto.7a727a73ce56')
       pushUndo(label, gestureStartRef.current, modelRef.current)
       scheduleSave(modelRef.current)
+    }
+    // The click that ends a resize over its card toggles that card with Shift, as a Shift-click does.
+    if (it.type === 'resize' && e.shiftKey) {
+      const node = nodeById(modelRef.current, it.id)
+      const at = worldAt(e)
+      if (node && pointInRect(at.x, at.y, nodeRect(node))) {
+        const ids = new Set(selectionRef.current)
+        ids.delete(it.id)
+        replaceSelection(ids)
+      }
     }
   }
 

@@ -1023,6 +1023,29 @@ describe('CanvasEditor board mechanics', () => {
     expect(nodeOf('a')).toMatchObject({ x: -30, y: 0, width: 270, height: 130 })
   })
 
+  it('drops a card from the selection when a Shift resize ends over it, as the Shift-click that ends it does', async () => {
+    sizePane()
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas({ nodes: [card('a', 0, 0, 200, 100)], edges: [] }) })
+    await screen.findByText('a')
+    act(() => { canvasSession('Test.canvas')!.restore({ viewport: { x: 0, y: 0, zoom: 1 } }) })
+    const root = rootOf(container)
+    root.setPointerCapture = vi.fn()
+    const resize = (shiftKey: boolean, upX: number): void => {
+      const corner = nodeEl(container, 'a').querySelector('.canvas-node-resizer[data-resize="se"]') as HTMLElement
+      const r = nodeOf('a')!
+      fireEvent.pointerDown(corner, { button: 0, pointerId: 1, clientX: r.width, clientY: r.height, shiftKey })
+      fireEvent.pointerMove(root, { pointerId: 1, buttons: 1, clientX: r.width + 40, clientY: r.height + 20, shiftKey })
+      fireEvent.pointerUp(root, { pointerId: 1, clientX: upX, clientY: 50, shiftKey })
+    }
+    resize(false, 100)
+    expect(nodeEl(container, 'a')).toHaveClass('is-selected')
+    resize(true, 400)
+    expect(nodeEl(container, 'a')).toHaveClass('is-selected')
+    resize(true, 100)
+    expect(nodeOf('a')).toMatchObject({ width: 320, height: 160 })
+    expect(nodeEl(container, 'a')).not.toHaveClass('is-selected')
+  })
+
   it('resizes freely from a corner with Shift held; only a card with its own shape keeps its ratio', async () => {
     sizePane()
     const { container } = mountWith({ 'Test.canvas': serializeCanvas({ nodes: [card('a', 0, 0, 200, 100)], edges: [] }) })
