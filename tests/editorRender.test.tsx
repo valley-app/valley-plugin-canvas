@@ -396,6 +396,34 @@ describe('CanvasEditor', () => {
     }
   })
 
+  it('clears the selection when a connection starts and holds it as a connection with its arrow while the drop menu is open', async () => {
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas(oneCard) })
+    await screen.findByText('Hello canvas')
+    let close: (value: null) => void = () => {}
+    vi.spyOn(mock.api.ui, 'openMenu').mockImplementation(() => new Promise((resolve) => { close = resolve }))
+    const root = container.querySelector('.canvas-root')!
+    fireEvent.pointerDown(container.querySelector('[data-node-id="a"]')!, { button: 0, pointerId: 4, clientX: 100, clientY: 50 })
+    fireEvent.pointerUp(root, { pointerId: 4, clientX: 100, clientY: 50 })
+    expect(canvasSession('Test.canvas')!.get().nodeIds).toEqual(['a'])
+    fireEvent.pointerDown(container.querySelector('.canvas-node-connection-point[data-side="right"]')!, { button: 0, pointerId: 5 })
+    expect(canvasSession('Test.canvas')!.get().nodeIds).toEqual([])
+    await act(async () => {
+      fireEvent.pointerMove(root, { pointerId: 5, buttons: 1, clientX: 800, clientY: 400 })
+      fireEvent.pointerUp(root, { pointerId: 5, clientX: 800, clientY: 400 })
+    })
+    const pending = (): Element | null => container.querySelector('[data-pending-edge]')
+    expect(pending()).toHaveAttribute('data-pending-edge', 'a')
+    expect(pending()).toHaveAttribute('data-to-side', 'left')
+    expect(pending()!.querySelector('path.canvas-display-path')).toBeTruthy()
+    expect(pending()!.querySelector('polygon.canvas-path-end')).toBeTruthy()
+    // Only drawn: the board data gains the connection once a card is chosen.
+    expect(canvasSession('Test.canvas')!.get().data).toEqual(oneCard)
+    await act(async () => { close(null); await new Promise((resolve) => setTimeout(resolve, 20)) })
+    expect(pending()).toBeTruthy()
+    await waitFor(() => expect(pending()).toBeNull())
+    expect(canvasSession('Test.canvas')!.get().data).toEqual(oneCard)
+  })
+
   it('offers a card or a note when a new connection is released onto empty space, placed facing back at the source', async () => {
     const { container } = mountWith({ 'Test.canvas': serializeCanvas(oneCard) })
     await screen.findByText('Hello canvas')
@@ -408,7 +436,7 @@ describe('CanvasEditor', () => {
     const items = mock.menus.at(-1)!
     expect(items.filter((item) => 'label' in item).map((item) => item.label)).toEqual(['Add card', 'Add note from realm'])
     // The mock presenter closes the menu at once: nothing was added and the preview clears.
-    await waitFor(() => expect(container.querySelector('.canvas-edge-preview')).toBeNull())
+    await waitFor(() => expect(container.querySelector('[data-pending-edge]')).toBeNull())
     expect(canvasSession('Test.canvas')!.get().data).toEqual(oneCard)
     await act(async () => { await items.find((item) => item.label === 'Add card')!.onSelect!({ newTab: false }) })
     const data = canvasSession('Test.canvas')!.get().data
@@ -939,6 +967,20 @@ describe('CanvasEditor board mechanics', () => {
     expect(nodeOf('a')).toMatchObject({ x: -30, y: 0, width: 270, height: 130 })
   })
 
+  it('resizes freely from a corner with Shift held; only a card with its own shape keeps its ratio', async () => {
+    sizePane()
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas({ nodes: [card('a', 0, 0, 200, 100)], edges: [] }) })
+    await screen.findByText('a')
+    act(() => { canvasSession('Test.canvas')!.restore({ viewport: { x: 0, y: 0, zoom: 1 } }) })
+    const root = rootOf(container)
+    root.setPointerCapture = vi.fn()
+    const corner = nodeEl(container, 'a').querySelector('.canvas-node-resizer[data-resize="se"]') as HTMLElement
+    fireEvent.pointerDown(corner, { button: 0, pointerId: 1, clientX: 200, clientY: 100, shiftKey: true })
+    fireEvent.pointerMove(root, { pointerId: 1, buttons: 1, clientX: 290, clientY: 110, shiftKey: true })
+    fireEvent.pointerUp(root, { pointerId: 1, clientX: 290, clientY: 110, shiftKey: true })
+    expect(nodeOf('a')).toMatchObject({ x: 0, y: 0, width: 290, height: 110 })
+  })
+
   it('lets the focused card\'s border strips punch through its own host widget, not the cards stacked above it', async () => {
     const { container } = mountWith({ 'Test.canvas': serializeCanvas({ nodes: [card('a', 0, 0, 200, 100), card('b', 300, 0)], edges: [] }) })
     await screen.findByText('a')
@@ -1182,7 +1224,7 @@ describe('CanvasEditor board mechanics', () => {
     const root = rootOf(container)
     fireEvent.pointerDown(nodeEl(container, 'a').querySelector('.canvas-node-connection-point[data-side="right"]')!, { button: 0, pointerId: 6 })
     fireEvent.pointerMove(root, { pointerId: 6, buttons: 1, clientX: 388, clientY: 50 })
-    expect(container.querySelector('.canvas-edge-preview')).toBeTruthy()
+    expect(container.querySelector('[data-pending-edge]')).toBeTruthy()
     fireEvent.pointerUp(root, { pointerId: 6, clientX: 388, clientY: 50 })
     expect(data().edges).toMatchObject([{ fromNode: 'a', fromSide: 'right', toNode: 'b', toSide: 'left' }])
     fireEvent.pointerDown(nodeEl(container, 'a').querySelector('.canvas-node-connection-point[data-side="bottom"]')!, { button: 0, pointerId: 7 })

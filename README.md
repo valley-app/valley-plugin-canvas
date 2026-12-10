@@ -22,7 +22,7 @@ Valley ships this core plugin as a verified release artifact in its application 
 | Move | Drag; Shift keeps one axis, which then snaps to nothing; arrow keys move one grid step, Shift+arrow five |
 | Duplicate | Drag with Alt (macOS) or Ctrl (elsewhere), toggled live while dragging; `Mod`+D |
 | Drag without snapping | Hold Ctrl (macOS) or Alt (elsewhere) |
-| Resize | Drag an edge or a corner, from just outside the border to 10 px inside it; Shift keeps the shape; double-click the top or bottom edge of a text card to fit its height, a side to the narrowest width that wraps no more |
+| Resize | Drag an edge or a corner, from just outside the border to 10 px inside it; only media with a natural shape and groups with a "ratio" background keep their ratio, Shift changes nothing; double-click the top or bottom edge of a text card to fit its height, a side to the narrowest width that wraps no more |
 | Connect | Drag from the dot on a card side; release onto empty space to add a card or a note there; right-click a connection to follow it to its far end, edit its label or remove it |
 | Edit | Double-click a card, Enter with one card selected; click a selected connection to edit its label (Enter starts a new line; click away or `Mod`+Enter to finish) |
 | Create | Double-click the board for a card; `Mod`-drag a rectangle and pick a kind; right-click the board; drag a button from the bottom toolbar |

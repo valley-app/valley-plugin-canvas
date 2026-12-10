@@ -335,8 +335,11 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
     e.preventDefault()
     capturePointer(rootRef.current, e.pointerId)
     const anchor = sideAnchor(nodeRect(node), side)
+    // Drawing a connection clears the selection, as in the reference.
+    replaceSelection(new Set())
+    setSelectedEdge(null)
     setInteraction({ type: 'connect', fromNode: node.id, fromSide: side, fromAnchor: anchor })
-    setPreview({ from: anchor, fromSide: side, to: anchor })
+    setPreview({ fromNode: node.id, from: anchor, fromSide: side, to: anchor })
   }
 
   const startReconnect = (sample: PointerSample, edge: CanvasEdge, end: 'from' | 'to'): void => {
@@ -347,7 +350,7 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
     const anchor = sideAnchor(nodeRect(fixed), side)
     capturePointer(rootRef.current, sample.pointerId)
     setInteraction({ type: 'connect', fromNode: fixed.id, fromSide: side, fromAnchor: anchor, edgeId: edge.id, end })
-    setPreview({ from: anchor, fromSide: side, to: worldAt(sample) })
+    setPreview({ fromNode: fixed.id, from: anchor, fromSide: side, to: worldAt(sample) })
   }
 
   const onReconnect = (e: React.PointerEvent, edge: CanvasEdge, end: 'from' | 'to'): void => {
@@ -457,8 +460,8 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
     if (it.type === 'connect') {
       const hit = connectHit(it, world)
       setPreview(hit
-        ? { from: it.fromAnchor, fromSide: it.fromSide, to: sideAnchor(hit.node, hit.side), toSide: hit.side, target: hit.node.id }
-        : { from: it.fromAnchor, fromSide: it.fromSide, to: world })
+        ? { fromNode: it.fromNode, from: it.fromAnchor, fromSide: it.fromSide, to: sideAnchor(hit.node, hit.side), toSide: hit.side, target: hit.node.id }
+        : { fromNode: it.fromNode, from: it.fromAnchor, fromSide: it.fromSide, to: world })
       return
     }
     if (it.type === 'drag') {
@@ -512,13 +515,12 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
       const targets = snapAllowed(sample) && settings().snapToObjects
         ? gestureStartRef.current.nodes.filter((n) => n.id !== it.id && !selectionRef.current.has(n.id) && inView(n, visible))
         : []
-      const ratio = it.ratio ?? (sample.shiftKey ? true : false)
       const { rect, guides } = snapResize(it.startRect, it.handle, world.x - it.startWorld.x, world.y - it.startWorld.y, {
         min: MIN_NODE,
         targets,
         threshold: snapDistance(viewportRef.current.zoom),
         grid: grid(sample),
-        keepAspectRatio: ratio
+        keepAspectRatio: it.ratio ?? false
       })
       setSnapGuides(guides)
       setModelBoth(setNodeRect(gestureStartRef.current, it.id, rect))

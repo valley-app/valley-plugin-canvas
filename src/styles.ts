@@ -82,7 +82,7 @@ const CSS = `
 .canvas-edges:not(.is-connecting) g.is-focused path.canvas-display-path { stroke-width: calc(5.5px * var(--zm)); }
 .canvas-edges g.is-focused path.canvas-display-path { stroke: var(--accent-color); }
 .canvas-edges g.is-focused polygon.canvas-path-end { fill: var(--accent-color); stroke: var(--accent-color); }
-.canvas-edge-preview { fill: none; stroke: var(--accent-color); stroke-width: calc(2px * var(--zm)); stroke-dasharray: 5 4; }
+.canvas-edges g.is-pending { pointer-events: none; }
 
 /* Connections and their labels run below every card (z-index 0 and up) and above every group (negative). */
 .canvas-edge-labels { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: -1; }

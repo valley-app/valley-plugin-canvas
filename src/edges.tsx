@@ -11,7 +11,6 @@ import {
 import {
   EDGE_LEAD,
   arrowHead,
-  bezierPath,
   boundsOf,
   chooseSide,
   edgePath,
@@ -89,6 +88,7 @@ function computeEdgeGeometry(edge: CanvasEdge, a: CanvasNode, b: CanvasNode, zm:
 }
 
 export interface ConnectPreview {
+  fromNode: string
   from: Point
   fromSide: EdgeSide
   to: Point
@@ -155,12 +155,7 @@ export const EdgeLayer = (props: EdgeLayerProps): ReturnType<typeof React.create
         viewBox={`${minX} ${minY} ${w} ${h}`}
       >
         {geoms.map((g) => <Edge key={g.edge.id} geom={g} focused={isSelected(g.edge.id)} zm={zm} onPointerDown={props.onEdgePointerDown} />)}
-        {preview && (
-          <path
-            className="canvas-edge-preview"
-            d={bezierPath(preview.from, preview.fromSide, preview.to, preview.toSide ?? opposite(preview.fromSide))}
-          />
-        )}
+        {preview && <PendingEdge preview={preview} zm={zm} />}
       </svg>
 
       <div className={`canvas-edge-labels${editingLabel ? ' is-editing' : ''}`}>
@@ -198,6 +193,23 @@ export const EdgeLayer = (props: EdgeLayerProps): ReturnType<typeof React.create
         })}
       </div>
     </>
+  )
+}
+
+/**
+ * A connection being drawn, and one dropped on empty board while its menu is
+ * open: drawn as a connection with its arrow, as the reference holds a real
+ * edge to a placeholder card. It is not part of the board data until a card is chosen.
+ */
+const PendingEdge = (props: { preview: ConnectPreview; zm: number }): ReturnType<typeof React.createElement> => {
+  const { preview, zm } = props
+  const toSide = preview.toSide ?? opposite(preview.fromSide)
+  const drawn = edgePath(preview.from, preview.fromSide, preview.to, toSide, EDGE_LEAD, { from: false, to: true })
+  return (
+    <g className="canvas-edge is-pending" data-pending-edge={preview.fromNode} data-from-side={preview.fromSide} data-to-node={preview.target ?? ''} data-to-side={toSide}>
+      <path className="canvas-display-path" d={drawn.path} />
+      <polygon className="canvas-path-end" points={arrowHead(preview.to, toSide, zm)} />
+    </g>
   )
 }
 
