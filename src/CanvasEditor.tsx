@@ -542,7 +542,9 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
         size = { width: node.width, height: Math.abs(height - node.height) > 1 ? height : node.height }
       } else {
         const ratio = aspectRatioOf(node)
-        if (ratio) size = fitRatio(node, ratio)
+        // Within a pixel of the file's shape is settled already: refitting the rounded size would rewrite the file on every open.
+        const fitted = ratio ? fitRatio(node, ratio) : null
+        if (fitted) size = Math.abs(fitted.width - node.width) <= 1 && Math.abs(fitted.height - node.height) <= 1 ? { width: node.width, height: node.height } : fitted
       }
       if (size === null) continue
       settled.add(key)
