@@ -1538,6 +1538,41 @@ describe('CanvasEditor board mechanics', () => {
     frame.remove()
   })
 
+  it('removes a pending connection after its drop menu closes on the board\'s own window timer', async () => {
+    // A surface renders into another frame's document; that frame's timers run on time while the plugin's own may be delayed.
+    const frame = document.createElement('iframe')
+    document.body.appendChild(frame)
+    const win = frame.contentWindow as Window & typeof globalThis
+    const host = win.document.createElement('div')
+    win.document.body.appendChild(host)
+    mock = withHostUi(createMockValleyApi({ manifest: { id: 'canvas' }, files: { 'Test.canvas': serializeCanvas(oneCard) } }))
+    initRuntime(mock.api)
+    let close: (value: null) => void = () => {}
+    vi.spyOn(mock.api.ui, 'openMenu').mockImplementation(() => new Promise((resolve) => { close = resolve }))
+    const { container, unmount } = render(<CanvasEditor relPath="Test.canvas" tab={TAB} />, { container: host })
+    await waitFor(() => expect(container.querySelector('.canvas-node-connection-point[data-side="right"]')).not.toBeNull())
+    const root = container.querySelector('.canvas-root')!
+    // The frame's own event classes; jsdom frames have no PointerEvent, so a mouse event carries the pointer fields.
+    const pointer = (target: Element, type: string, init: MouseEventInit): void => {
+      const event = new win.MouseEvent(type, { bubbles: true, cancelable: true, ...init })
+      Object.defineProperty(event, 'pointerId', { value: 7 })
+      target.dispatchEvent(event)
+    }
+    await act(async () => {
+      pointer(container.querySelector('.canvas-node-connection-point[data-side="right"]')!, 'pointerdown', { button: 0, buttons: 1 })
+      pointer(root, 'pointermove', { buttons: 1, clientX: 800, clientY: 400 })
+      pointer(root, 'pointerup', { clientX: 800, clientY: 400 })
+    })
+    await waitFor(() => expect(mock.api.ui.openMenu).toHaveBeenCalled())
+    expect(container.querySelector('[data-pending-edge]')).not.toBeNull()
+    const boardTimer = vi.spyOn(win, 'setTimeout')
+    await act(async () => { close(null); await new Promise((resolve) => win.setTimeout(resolve, 80)) })
+    expect(boardTimer.mock.calls.some(([, ms]) => ms === 50)).toBe(true)
+    expect(container.querySelector('[data-pending-edge]')).toBeNull()
+    unmount()
+    frame.remove()
+  })
+
   it('restyles the board for the zoom in quarter-octave steps while a pinch zooms, and exactly once the view rests', async () => {
     sizePane()
     const { container } = mountWith({ 'Test.canvas': serializeCanvas(oneCard) })

@@ -504,7 +504,10 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
         ...(links.length ? [{ type: 'separator' as const }, ...links.map((path) => ({ id: `link:${path}`, label: displayName(path), icon: <FileTextIcon />, onSelect: () => fileCard(path) }))] : [])
       ]
       await api.ui.openMenu(items, client)
-      setTimeout(done, 50)
+      // The board's own window: timers of the hidden plugin frame run late.
+      const win = rootRef.current?.ownerDocument.defaultView
+      if (win) win.setTimeout(done, 50)
+      else done()
     })().catch(() => done())
   }
   const displayName = (path: string): string => basename(path).replace(/\.(md|markdown)$/i, '')
