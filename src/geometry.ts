@@ -171,11 +171,15 @@ export function sideNormal(side: EdgeSide): Point {
   }
 }
 
-/** Pick the side of `from` whose center best points toward `to`. */
+/**
+ * The side of `from` that the line from its centre to the centre of `to`
+ * leaves through (a line through a corner counts as left or right): the side
+ * an edge stored without sides is drawn and saved with.
+ */
 export function chooseSide(from: Rect, to: Rect): EdgeSide {
   const dx = to.x + to.width / 2 - (from.x + from.width / 2)
   const dy = to.y + to.height / 2 - (from.y + from.height / 2)
-  if (Math.abs(dx) >= Math.abs(dy)) return dx >= 0 ? 'right' : 'left'
+  if (Math.abs(dx) * from.height >= Math.abs(dy) * from.width) return dx >= 0 ? 'right' : 'left'
   return dy >= 0 ? 'bottom' : 'top'
 }
 
@@ -334,11 +338,12 @@ export function snap(value: number, grid: number): number {
 }
 
 /**
- * How close, in screen pixels, an edge must come to snap — object snap, resize
- * snap and the connection target all use it. In world units it is
- * {@link snapDistance}.
+ * How close, in screen pixels, an edge must come to snap — object snap and
+ * resize snap use it. In world units it is {@link snapDistance}.
  */
 export const SNAP_SCREEN_PX = 15
+/** How close a dragged connection must come to a card to snap to it, in world units on each axis, whatever the zoom. */
+export const CONNECT_SNAP_DISTANCE = 15
 
 /** {@link SNAP_SCREEN_PX} in world units at `zoom`, rounded up. */
 export function snapDistance(zoom: number): number {
@@ -590,28 +595,23 @@ export function fromCenterView(c: CenterView, width: number, height: number): Vi
 
 /** Share of the remaining gap an animated viewport keeps per millisecond (about 15% closes per 10 ms). */
 export const VIEWPORT_EASE_KEEP = 0.984
-/** Log2-zoom gap below which an animation snaps to its target. Awaiting live measurement. */
-export const VIEWPORT_ZOOM_EPSILON = 0.001
-/** Screen-pixel gap below which an animation snaps to its target. */
-export const VIEWPORT_PAN_EPSILON = 0.5
+/** Log2-zoom gap below which the next frame lands on the target, pan included. */
+export const VIEWPORT_ZOOM_EPSILON = 0.01
 
 /**
  * One frame of an eased viewport move, `dt` milliseconds long. Easing runs in
  * centre space and log2 zoom, so a zoom does not swing the board sideways and
- * every octave takes the same time. `done` once the gap is below the epsilons,
- * and then the result is exactly `target`.
+ * every octave takes the same time. A frame that starts less than
+ * {@link VIEWPORT_ZOOM_EPSILON} from the target zoom lands exactly on `target`
+ * and is `done`, so a move that keeps the zoom lands at once.
  */
 export function stepViewport(current: Viewport, target: Viewport, dt: number, width: number, height: number): { viewport: Viewport; done: boolean } {
   const c = toCenterView(current, width, height)
   const t = toCenterView(target, width, height)
+  if (Math.abs(c.zoom - t.zoom) < VIEWPORT_ZOOM_EPSILON) return { viewport: target, done: true }
   const keep = VIEWPORT_EASE_KEEP ** Math.max(0, dt)
   const next = { x: t.x + (c.x - t.x) * keep, y: t.y + (c.y - t.y) * keep, zoom: t.zoom + (c.zoom - t.zoom) * keep }
-  const scale = 2 ** next.zoom
-  const done =
-    Math.abs(next.zoom - t.zoom) < VIEWPORT_ZOOM_EPSILON &&
-    Math.abs(next.x - t.x) * scale < VIEWPORT_PAN_EPSILON &&
-    Math.abs(next.y - t.y) * scale < VIEWPORT_PAN_EPSILON
-  return done ? { viewport: target, done } : { viewport: fromCenterView(next, width, height), done }
+  return { viewport: fromCenterView(next, width, height), done: false }
 }
 
 /**
@@ -749,26 +749,29 @@ export function toggleSelection(start: ReadonlySet<string>, hits: readonly strin
   return out
 }
 
-/** The side of `r` nearest to `p` (ties: top, right, bottom, left). */
+/** Sides in the order a tie between their midpoints is decided: the later one wins. */
+const SIDE_TIE_ORDER: readonly EdgeSide[] = ['top', 'left', 'right', 'bottom']
+
+/** The side of `r` whose midpoint is nearest to `p` (ties: bottom, right, left, top). */
 export function nearestSide(r: Rect, p: Point): EdgeSide {
-  const cx = clamp(p.x, r.x, r.x + r.width)
-  const cy = clamp(p.y, r.y, r.y + r.height)
-  const sides: [EdgeSide, number][] = [
-    ['top', Math.hypot(p.x - cx, p.y - r.y)],
-    ['right', Math.hypot(p.x - (r.x + r.width), p.y - cy)],
-    ['bottom', Math.hypot(p.x - cx, p.y - (r.y + r.height))],
-    ['left', Math.hypot(p.x - r.x, p.y - cy)]
-  ]
-  let best = sides[0]
-  for (const side of sides) if (side[1] < best[1]) best = side
-  return best[0]
+  return nearestSideOf(r, p).side
+}
+
+function nearestSideOf(r: Rect, p: Point): { side: EdgeSide; d: number } {
+  let best = { side: SIDE_TIE_ORDER[0], d: Infinity }
+  for (const side of SIDE_TIE_ORDER) {
+    const a = sideAnchor(r, side)
+    const d = Math.hypot(p.x - a.x, p.y - a.y)
+    if (d <= best.d) best = { side, d }
+  }
+  return best
 }
 
 /**
- * Where a dragged connection lands: the nearest card within `threshold` world
- * units of the pointer (inside counts as 0, ties go to the topmost), else the
- * nearest group, and the side of it nearest the pointer — so the edge snaps to
- * a side before the pointer reaches the card.
+ * Where a dragged connection lands: of the cards and groups within `threshold`
+ * world units of the pointer on each axis, the side whose midpoint is nearest
+ * the pointer — so the edge snaps to a side before the pointer reaches the
+ * card. Ties go to the topmost.
  */
 export function connectTarget(
   nodes: readonly CanvasNode[],
@@ -776,18 +779,21 @@ export function connectTarget(
   threshold: number,
   exclude: (node: CanvasNode) => boolean = () => false
 ): { node: CanvasNode; side: EdgeSide } | null {
-  let card: { node: CanvasNode; d: number } | null = null
-  let group: { node: CanvasNode; d: number } | null = null
-  for (const node of nodes) {
-    if (exclude(node)) continue
-    const d = distanceToRect(p, node)
-    if (d > threshold) continue
-    if (node.type === 'group') {
-      if (!group || d < group.d || (d === group.d && node.width * node.height < group.node.width * group.node.height)) group = { node, d }
-    } else if (!card || d <= card.d) card = { node, d }
-  }
-  const hit = card ?? group
-  return hit ? { node: hit.node, side: nearestSide(hit.node, p) } : null
+  let best: { node: CanvasNode; side: EdgeSide; d: number; order: number } | null = null
+  nodes.forEach((node, index) => {
+    if (exclude(node)) return
+    if (Math.max(node.x - p.x, p.x - (node.x + node.width), node.y - p.y, p.y - (node.y + node.height)) > threshold) return
+    const hit = nearestSideOf(node, p)
+    const order = drawOrder(node, index)
+    if (!best || hit.d < best.d || (hit.d === best.d && order >= best.order)) best = { node, ...hit, order }
+  })
+  const hit = best as { node: CanvasNode; side: EdgeSide } | null
+  return hit ? { node: hit.node, side: hit.side } : null
+}
+
+/** The end of a connection nearer to `p`, by the distance to its two side anchors (ties: the start). */
+export function nearerEnd(p: Point, from: Point, to: Point): 'from' | 'to' {
+  return Math.hypot(p.x - from.x, p.y - from.y) > Math.hypot(p.x - to.x, p.y - to.y) ? 'to' : 'from'
 }
 
 /** Top-left of a card of `size` whose `side` midpoint sits on `p` — a card made from a dropped connection. */
@@ -808,7 +814,7 @@ export function oppositeSide(side: EdgeSide): EdgeSide {
 
 // ── Dropping files, fitting text ────────────────────────────────────────────
 
-/** Several dropped files are laid out in rows of ten, one 400-unit card plus a 45-unit gap apart. */
+/** Several dropped files are laid out in rows of ten, one 400-unit card plus a 45-unit gap apart, the first with its top-left on the drop point. */
 export const DROP_GRID_COLUMNS = 10
 export const DROP_GRID_STEP = 445
 

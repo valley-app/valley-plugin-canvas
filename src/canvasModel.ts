@@ -146,15 +146,12 @@ export const DEFAULT_GROUP_HEIGHT = 400
 export const DEFAULT_VIDEO_LINK_WIDTH = 640
 export const DEFAULT_VIDEO_LINK_HEIGHT = 360
 
-const VIDEO_HOSTS = /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com|vimeo\.com)$/i
+/** A YouTube page: youtube.com or youtu.be (bare, www. or m.) with a path, matched on the URL as typed. */
+const VIDEO_URL = /^(?:https?:\/\/)?(?:www\.|m\.)?(?:youtube\.com|youtu\.be)\/[\w-]\S*$/
 
-/** True for a URL of a video page (YouTube or Vimeo), which gets a 16:9 card. */
+/** True for a URL of a video page, which gets a 16:9 card. */
 export function isVideoUrl(url: string): boolean {
-  try {
-    return VIDEO_HOSTS.test(new URL(url).hostname)
-  } catch {
-    return false
-  }
+  return VIDEO_URL.test(url)
 }
 
 /** The default size of a link card for `url`. */

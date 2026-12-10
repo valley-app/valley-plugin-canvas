@@ -6,6 +6,7 @@ import {
   boundsOf,
   chooseSide,
   connectTarget,
+  nearerEnd,
   gridSnapSet,
   gridSpacing,
   marqueeHits,
@@ -25,6 +26,7 @@ import {
   toggleSelection,
   worldToScreen,
   AUTO_PAN_INTERVAL_MS,
+  CONNECT_SNAP_DISTANCE,
   type Point,
   type Rect,
   type ResizeHandle,
@@ -38,8 +40,8 @@ import type { useCanvasSelection } from './selection'
 import { uiText } from './localization'
 
 const MIN_NODE = 50
-/** Screen pixels a press must travel before it drags. Awaiting live measurement. */
-const MOVE_THRESHOLD = 3
+/** Screen pixels a press must travel before it drags. */
+const MOVE_THRESHOLD = 5
 const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform)
 /** Dragging with this key held clones the cards (⌥ on macOS, Ctrl elsewhere). */
 const cloneKey = (e: { altKey: boolean; ctrlKey: boolean }): boolean => isMac ? e.altKey : e.ctrlKey
@@ -380,7 +382,7 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
     const from = nodeById(data, it.fromNode)
     if (!from) return null
     const related = (n: CanvasNode): boolean => n.id === it.fromNode || (n.type === 'group' && (rectContains(n, from) || (from.type === 'group' && rectContains(from, n))))
-    return connectTarget(data.nodes, world, snapDistance(viewportRef.current.zoom), related)
+    return connectTarget(data.nodes, world, CONNECT_SNAP_DISTANCE, related)
   }
 
   const handleMove = (sample: PointerSample): void => {
@@ -392,14 +394,14 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
     }
     const screen = localPoint(sample.clientX, sample.clientY)
     if (it.type === 'edge') {
-      if (Math.hypot(screen.x - it.startScreen.x, screen.y - it.startScreen.y) <= MOVE_THRESHOLD) return
+      if (Math.hypot(screen.x - it.startScreen.x, screen.y - it.startScreen.y) < MOVE_THRESHOLD) return
       const from = nodeById(modelRef.current, it.edge.fromNode)
       const to = nodeById(modelRef.current, it.edge.toNode)
       if (!from || !to) { setInteraction(null); return }
       const start = screenToWorld(viewportRef.current, it.startScreen.x, it.startScreen.y)
       const fromAnchor = sideAnchor(nodeRect(from), validSide(it.edge.fromSide) ?? chooseSide(nodeRect(from), nodeRect(to)))
       const toAnchor = sideAnchor(nodeRect(to), validSide(it.edge.toSide) ?? chooseSide(nodeRect(to), nodeRect(from)))
-      const end = Math.hypot(start.x - fromAnchor.x, start.y - fromAnchor.y) < Math.hypot(start.x - toAnchor.x, start.y - toAnchor.y) ? 'from' : 'to'
+      const end = nearerEnd(start, fromAnchor, toAnchor)
       // The press selected the connection; dragging it into a reconnect gives back the selection from before the press.
       if (!it.wasSelected) { replaceSelection(it.before.nodes); setSelectedEdge(it.before.edge); setExtraEdges(it.before.extra) }
       startReconnect(sample, it.edge, end)
@@ -411,7 +413,7 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
     }
     if (it.type === 'pan') {
       if (it.context && !it.context.moved) {
-        if (Math.hypot(screen.x - it.startScreen.x, screen.y - it.startScreen.y) <= MOVE_THRESHOLD) return
+        if (Math.hypot(screen.x - it.startScreen.x, screen.y - it.startScreen.y) < MOVE_THRESHOLD) return
         it.context.moved = true
         setPanning(true)
       }
@@ -425,7 +427,7 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
     const world = screenToWorld(viewportRef.current, screen.x, screen.y)
     if (it.type === 'create') {
       if (!it.engaged) {
-        if (Math.hypot(screen.x - it.startScreen.x, screen.y - it.startScreen.y) <= MOVE_THRESHOLD) return
+        if (Math.hypot(screen.x - it.startScreen.x, screen.y - it.startScreen.y) < MOVE_THRESHOLD) return
         it.engaged = true
         capturePointer(rootRef.current, sample.pointerId)
       }
@@ -460,7 +462,7 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
       return
     }
     if (it.type === 'drag') {
-      if (!it.engaged && Math.hypot(screen.x - it.startScreen.x, screen.y - it.startScreen.y) > MOVE_THRESHOLD) {
+      if (!it.engaged && Math.hypot(screen.x - it.startScreen.x, screen.y - it.startScreen.y) >= MOVE_THRESHOLD) {
         it.engaged = true
         it.moved = true
         capturePointer(rootRef.current, sample.pointerId)

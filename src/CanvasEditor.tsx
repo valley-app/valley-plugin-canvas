@@ -59,6 +59,7 @@ import {
   boundsOf,
   distanceToRect,
   dropGridPosition,
+  nearerEnd,
   fitRatio,
   fitView,
   fromCenterView,
@@ -1019,9 +1020,10 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
     const world = worldAt(e)
     const paths = e.dataTransfer.getData('application/x-valley-path').split('\n').map((path) => path.trim()).filter(Boolean)
     if (paths.length) {
-      // Several files: sorted by name, ten to a row, the first centred on the drop point.
-      const sorted = [...new Set(paths)].sort((a, b) => basename(a).localeCompare(basename(b)) || a.localeCompare(b))
-      const origin = { x: world.x - DEFAULT_FILE_WIDTH / 2, y: world.y - DEFAULT_FILE_HEIGHT / 2 }
+      // Several files: sorted by name without extension (equal names keep their order), ten to a row, the first with its top-left on the drop point.
+      const stem = (path: string): string => basename(path).replace(/\.[^.]*$/, '')
+      const sorted = [...new Set(paths)].sort((a, b) => stem(a).localeCompare(stem(b)))
+      const origin = world
       const nodes = sorted.map((path, index) => { const p = dropGridPosition(index, origin); return createFileNode(p.x, p.y, path) })
       const data = modelRef.current
       apply({ ...data, nodes: [...data.nodes, ...nodes] }, uiText('auto.44cc5b642313'))
@@ -1071,11 +1073,11 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
     ], at)
   }
 
-  /** A connection's own menu; "Follow connection" eases to the end farther from where it was clicked. */
+  /** A connection's own menu; "Follow connection" eases to the end whose side anchor is farther from where it was clicked. */
   const edgeMenuItems = (edge: CanvasEdge, at: Point): MenuItems => {
     const follow = (): void => {
-      const ends = [nodeById(modelRef.current, edge.fromNode), nodeById(modelRef.current, edge.toNode)].filter((node): node is CanvasNode => Boolean(node))
-      const far = ends.sort((a, b) => distanceToRect(at, b) - distanceToRect(at, a))[0]
+      const geom = edgeGeometry(edge, new Map(modelRef.current.nodes.map((node) => [node.id, node])), zm)
+      const far = geom && nodeById(modelRef.current, nearerEnd(at, geom.from, geom.to) === 'from' ? edge.toNode : edge.fromNode)
       if (far) fitTo([far], true)
     }
     return [

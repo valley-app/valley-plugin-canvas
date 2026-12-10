@@ -508,13 +508,11 @@ describe('default sizes', () => {
     expect(DEFAULT_GROUP_WIDTH).toBe(400)
     expect(DEFAULT_GROUP_HEIGHT).toBe(400)
   })
-  it('opens video links at 16:9 and other links square', () => {
-    expect(isVideoUrl('https://www.youtube.com/watch?v=x')).toBe(true)
-    expect(isVideoUrl('https://youtu.be/x')).toBe(true)
-    expect(isVideoUrl('https://vimeo.com/1')).toBe(true)
-    expect(isVideoUrl('https://notyoutube.com/x')).toBe(false)
-    expect(isVideoUrl('not a url')).toBe(false)
-    expect(linkSize('https://vimeo.com/1')).toEqual({ width: 640, height: 360 })
+  it('opens YouTube page links at 16:9 and other links square, judged on the URL as typed (measured live)', () => {
+    for (const url of ['https://www.youtube.com/watch?v=x', 'https://youtu.be/x', 'http://m.youtube.com/shorts/x', 'https://www.youtu.be/x', 'youtube.com/watch?v=x', 'https://youtube.com/embed/x', 'https://youtube.com/c/x']) expect(isVideoUrl(url), url).toBe(true)
+    for (const url of ['https://vimeo.com/1', 'https://player.vimeo.com/video/1', 'https://www.youtube-nocookie.com/embed/x', 'https://music.youtube.com/watch?v=x', 'https://youtube.com/', 'https://youtube.com/@channel', 'https://youtube.com/?v=x', 'https://YOUTUBE.com/watch', 'HTTPS://youtube.com/watch', 'https://youtube.com:443/watch', ' https://youtu.be/x', 'https://youtu.be/x y', 'https://notyoutube.com/x', 'not a url']) expect(isVideoUrl(url), url).toBe(false)
+    expect(linkSize('https://vimeo.com/1')).toEqual({ width: 400, height: 400 })
+    expect(linkSize('https://www.youtube.com/watch?v=x')).toEqual({ width: 640, height: 360 })
     expect(linkSize('https://example.com')).toEqual({ width: 400, height: 400 })
     expect(createLinkNode(0, 0, 'https://youtu.be/x')).toMatchObject({ width: 640, height: 360 })
   })

@@ -31,6 +31,8 @@ import {
   zoomAt,
   autoPanDelta,
   connectTarget,
+  CONNECT_SNAP_DISTANCE,
+  nearerEnd,
   distanceToRect,
   dropGridPosition,
   edgePath,
@@ -50,10 +52,12 @@ import {
   snapDistance,
   snapResize,
   stepViewport,
+  VIEWPORT_ZOOM_EPSILON,
   toCenterView,
   toggleSelection,
   AUTO_PAN_MAX,
   DROP_GRID_STEP,
+  type Rect,
   type Viewport
 } from '../src/geometry'
 import type { CanvasNode } from '../src/canvasModel'
@@ -190,6 +194,22 @@ describe('edge geometry', () => {
     expect(chooseSide(a, { x: -200, y: 0, width: 50, height: 50 })).toBe('left')
     expect(chooseSide(a, { x: 0, y: 200, width: 50, height: 50 })).toBe('bottom')
     expect(chooseSide(a, { x: 0, y: -200, width: 50, height: 50 })).toBe('top')
+  })
+  it('chooseSide takes the side the centre line leaves through, a corner counting as left or right (measured live)', () => {
+    const a = { x: 0, y: 0, width: 200, height: 100 }
+    const at = (dx: number, dy: number): Rect => ({ x: dx, y: dy, width: 200, height: 100 })
+    expect(chooseSide(a, at(600, 300))).toBe('right')
+    expect(chooseSide(a, at(600, 390))).toBe('bottom')
+    expect(chooseSide(a, at(180, 90))).toBe('right')
+    expect(chooseSide(a, at(210, 110))).toBe('bottom')
+    expect(chooseSide(a, at(-600, 400))).toBe('bottom')
+    expect(chooseSide(a, at(0, -400))).toBe('top')
+    const tall = { x: 0, y: 0, width: 100, height: 400 }
+    const flat = (dx: number, dy: number): Rect => ({ x: dx, y: dy, width: 200, height: 100 })
+    expect([chooseSide(tall, flat(300, 300)), chooseSide(flat(300, 300), tall)]).toEqual(['right', 'left'])
+    expect([chooseSide(tall, flat(300, 500)), chooseSide(flat(300, 500), tall)]).toEqual(['right', 'top'])
+    expect([chooseSide(tall, flat(50, 500)), chooseSide(flat(50, 500), tall)]).toEqual(['right', 'top'])
+    expect([chooseSide(tall, flat(300, -300)), chooseSide(flat(300, -300), tall)]).toEqual(['right', 'bottom'])
   })
 
   it('bezierPath starts at the from-anchor with a cubic segment', () => {
@@ -413,6 +433,15 @@ describe('viewport animation', () => {
     expect(Math.log2(step.viewport.zoom)).toBeCloseTo(1 - 0.984 ** 10, 6)
     expect(toCenterView(step.viewport, 800, 600).x).toBeCloseTo(0)
   })
+  it('lands on the target in the frame that starts less than 0.01 log2 from its zoom, pan included (measured live)', () => {
+    expect(VIEWPORT_ZOOM_EPSILON).toBe(0.01)
+    const target = { x: 400, y: 300, zoom: 1 }
+    const near = fromCenterView({ x: 0, y: 0, zoom: -0.0099 }, 800, 600)
+    expect(stepViewport(near, target, 16, 800, 600)).toEqual({ viewport: target, done: true })
+    const far = fromCenterView({ x: 0, y: 0, zoom: -0.0101 }, 800, 600)
+    expect(stepViewport(far, target, 16, 800, 600).done).toBe(false)
+    expect(stepViewport({ x: -100, y: 300, zoom: 1 }, target, 16, 800, 600)).toEqual({ viewport: target, done: true })
+  })
   it('lands exactly on the target once the gap is below the epsilons', () => {
     let current: Viewport = { x: 0, y: 0, zoom: 1 }
     const target = { x: 333.3, y: -20, zoom: 0.25 }
@@ -513,6 +542,35 @@ describe('hit testing, marquee and connection targets', () => {
     expect(connectTarget(nodes, { x: 200, y: 200 }, 15)?.node.id).toBe('small')
     expect(connectTarget(nodes, { x: 50, y: 50 }, 15, (n) => n.id === 'a')?.node.id).toBe('small')
     expect(nearestSide({ x: 0, y: 0, width: 100, height: 50 }, { x: 95, y: 25 })).toBe('right')
+  })
+  it('snaps a connection to the side whose midpoint is nearest, within 15 world units on each axis at any zoom (measured live)', () => {
+    expect(CONNECT_SNAP_DISTANCE).toBe(15)
+    const b = card('b', 600, 0, 200, 100)
+    expect(connectTarget([b], { x: 585, y: 30 }, CONNECT_SNAP_DISTANCE)?.side).toBe('left')
+    expect(connectTarget([b], { x: 584, y: 30 }, CONNECT_SNAP_DISTANCE)).toBeNull()
+    expect(connectTarget([b], { x: 585, y: -15 }, CONNECT_SNAP_DISTANCE)?.side).toBe('left')
+    expect(connectTarget([b], { x: 584, y: -16 }, CONNECT_SNAP_DISTANCE)).toBeNull()
+    expect(nearestSide(b, { x: 610, y: 5 })).toBe('left')
+    expect(nearestSide(b, { x: 660, y: 20 })).toBe('top')
+    expect(nearestSide(b, { x: 700, y: 50 })).toBe('bottom')
+    const square = { x: 600, y: 0, width: 200, height: 200 }
+    expect(nearestSide(square, { x: 650, y: 50 })).toBe('left')
+    expect(nearestSide(square, { x: 750, y: 50 })).toBe('right')
+    expect(nearestSide(square, { x: 750, y: 150 })).toBe('bottom')
+    expect(nearestSide(square, { x: 650, y: 150 })).toBe('bottom')
+    expect(nearestSide({ x: 600, y: 0, width: 100, height: 400 }, { x: 650, y: 200 })).toBe('right')
+    const flat = card('e', 600, 120, 200, 20)
+    expect(connectTarget([b, flat], { x: 610, y: 108 }, CONNECT_SNAP_DISTANCE)).toEqual({ node: flat, side: 'left' })
+    expect(connectTarget([b, flat], { x: 700, y: 108 }, CONNECT_SNAP_DISTANCE)).toEqual({ node: b, side: 'bottom' })
+    const g = group('g', 1200, -100, 500, 500)
+    const h = card('h', 1210, 140, 200, 60)
+    expect(connectTarget([g, h], { x: 1212, y: 142 }, CONNECT_SNAP_DISTANCE)).toEqual({ node: g, side: 'left' })
+    expect(connectTarget([g, h], { x: 1300, y: 190 }, CONNECT_SNAP_DISTANCE)).toEqual({ node: h, side: 'bottom' })
+  })
+  it('takes the nearer end of a connection by its side anchors, ties to the start', () => {
+    expect(nearerEnd({ x: 700, y: 280 }, { x: 700, y: 100 }, { x: 700, y: 500 })).toBe('from')
+    expect(nearerEnd({ x: 700, y: 330 }, { x: 700, y: 100 }, { x: 700, y: 500 })).toBe('to')
+    expect(nearerEnd({ x: 700, y: 300 }, { x: 700, y: 100 }, { x: 700, y: 500 })).toBe('from')
   })
   it('places a card made from a dropped connection with its facing side on the pointer', () => {
     expect(oppositeSide('right')).toBe('left')

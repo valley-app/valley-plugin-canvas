@@ -122,7 +122,9 @@ describe('CanvasEditor', () => {
     const selected = canvasSession('Test.canvas')!.get().nodeIds
     expect(selected).toHaveLength(1)
     if (ctrlKey) expect(selected[0]).not.toBe('a')
-    fireEvent.pointerMove(card, { pointerId: 8, buttons: 1, clientX: 44, clientY: 30, ctrlKey })
+    fireEvent.pointerMove(card, { pointerId: 8, buttons: 1, clientX: 43, clientY: 33, ctrlKey })
+    expect(root.setPointerCapture).not.toHaveBeenCalled()
+    fireEvent.pointerMove(card, { pointerId: 8, buttons: 1, clientX: 44, clientY: 33, ctrlKey })
     expect(root.setPointerCapture).toHaveBeenCalledTimes(1)
     expect(root.setPointerCapture).toHaveBeenCalledWith(8)
     fireEvent.pointerMove(root, { pointerId: 8, buttons: 1, clientX: 110, clientY: 70, ctrlKey })
@@ -1217,16 +1219,16 @@ describe('CanvasEditor board mechanics', () => {
     expect(data().nodes[1]).toMatchObject({ x: Math.round(centre.x - 125), y: Math.round(centre.y - 60), width: 250, height: 120 })
   })
 
-  it('lays several dropped files out by name, ten to a row, the first centred on the drop point, all selected', async () => {
+  it('lays several dropped files out by name without extension, ten to a row, the first at the drop point, all selected', async () => {
     const { container } = mountWith({ 'Test.canvas': serializeCanvas({ nodes: [], edges: [] }) })
     await waitFor(() => expect(canvasSession('Test.canvas')?.get().ready).toBe(true))
-    const paths = ['b/Zeta.md', 'a/Alpha.md', 'Beta.md']
+    const paths = ['b/Zeta.md', 'a/Alpha.png', 'c/Alpha.md', 'Alpha-2.md']
     // jsdom's drag events carry no pointer position; a browser's always do.
     const drop = createEvent.drop(rootOf(container), { dataTransfer: { getData: (type: string) => type === 'application/x-valley-path' ? paths.join('\n') : '' } })
     Object.defineProperties(drop, { clientX: { value: 0 }, clientY: { value: 0 } })
     fireEvent(rootOf(container), drop)
-    expect(data().nodes.map((node) => node.type === 'file' && [node.file, node.x, node.y])).toEqual([['a/Alpha.md', -200, -200], ['Beta.md', 245, -200], ['b/Zeta.md', 690, -200]])
-    expect(selected()).toHaveLength(3)
+    expect(data().nodes.map((node) => node.type === 'file' && [node.file, node.x, node.y])).toEqual([['a/Alpha.png', 0, 0], ['c/Alpha.md', 445, 0], ['Alpha-2.md', 890, 0], ['b/Zeta.md', 1335, 0]])
+    expect(selected()).toHaveLength(4)
     expect(mock.undoActions).toHaveLength(1)
     // Let the file cards finish reading their (missing) notes.
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
@@ -1507,6 +1509,22 @@ describe('CanvasEditor board mechanics', () => {
     expect(container.querySelector('[data-edge-id="e"]')).toHaveClass('is-focused')
     await act(async () => { await items[0].onSelect!({ newTab: false }) })
     await waitFor(() => expect(view()).toEqual(fitView({ x: 3000, y: 0, width: 200, height: 100 }, 800, 600)))
+  })
+
+  it('follows a connection to the end whose side anchor, not whose card, is farther from the click (measured live)', async () => {
+    sizePane()
+    const board: CanvasData = { nodes: [card('b', 600, 0, 200, 100), card('d', 600, 400, 200, 100)], edges: [{ id: 'e', fromNode: 'b', fromSide: 'bottom', toNode: 'd', toSide: 'bottom' }] }
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas(board) })
+    await waitFor(() => expect(container.querySelector('[data-edge-id="e"]')).toBeTruthy())
+    const v = view()
+    const at = { x: 700 * v.zoom + v.x, y: 280 * v.zoom + v.y }
+    const path = container.querySelector('[data-edge-id="e"] .canvas-interaction-path')!
+    fireEvent.pointerDown(path, { button: 2, pointerId: 2, clientX: at.x, clientY: at.y })
+    fireEvent.contextMenu(path, { clientX: at.x, clientY: at.y })
+    fireEvent.pointerUp(rootOf(container), { pointerId: 2, clientX: at.x, clientY: at.y })
+    await waitFor(() => expect(mock.menus).toHaveLength(1))
+    await act(async () => { await mock.menus[0][0].onSelect!({ newTab: false }) })
+    await waitFor(() => expect(view()).toEqual(fitView({ x: 600, y: 400, width: 200, height: 100 }, 800, 600)))
   })
 
   it('stacks groups behind every card, larger groups further back', async () => {
