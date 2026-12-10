@@ -424,6 +424,43 @@ describe('CanvasEditor', () => {
     expect(canvasSession('Test.canvas')!.get().data).toEqual(oneCard)
   })
 
+  it('puts the board in front when a connection starts, and on a resize press only while one of its menus is open', async () => {
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas(oneCard) })
+    await screen.findByText('Hello canvas')
+    let close: (value: null) => void = () => {}
+    vi.spyOn(mock.api.ui, 'openMenu').mockImplementation(() => new Promise((resolve) => { close = resolve }))
+    const root = container.querySelector('.canvas-root') as HTMLElement
+    const outside = document.createElement('input')
+    document.body.appendChild(outside)
+    const resizePress = async (): Promise<void> => {
+      await act(async () => {
+        fireEvent.pointerDown(container.querySelector('.canvas-node-resizer[data-resize="se"]')!, { button: 0, pointerId: 3 })
+        fireEvent.pointerUp(root, { pointerId: 3 })
+      })
+    }
+    fireEvent.pointerDown(container.querySelector('[data-node-id="a"]')!, { button: 0, pointerId: 2 })
+    fireEvent.pointerUp(root, { pointerId: 2 })
+    outside.focus()
+    await resizePress()
+    expect(document.activeElement).toBe(outside)
+    await act(async () => {
+      fireEvent.pointerDown(container.querySelector('.canvas-node-connection-point[data-side="right"]')!, { button: 0, pointerId: 4 })
+    })
+    expect(document.activeElement).toBe(root)
+    await act(async () => {
+      fireEvent.pointerMove(root, { pointerId: 4, buttons: 1, clientX: 800, clientY: 400 })
+      fireEvent.pointerUp(root, { pointerId: 4, clientX: 800, clientY: 400 })
+    })
+    await waitFor(() => expect(mock.api.ui.openMenu).toHaveBeenCalled())
+    fireEvent.pointerDown(container.querySelector('[data-node-id="a"]')!, { button: 0, pointerId: 5 })
+    fireEvent.pointerUp(root, { pointerId: 5 })
+    outside.focus()
+    await resizePress()
+    expect(document.activeElement).toBe(root)
+    await act(async () => { close(null) })
+    outside.remove()
+  })
+
   it('lets a drop menu that closes late clear only its own pending connection, not the next one being drawn', async () => {
     const { container } = mountWith({ 'Test.canvas': serializeCanvas(oneCard) })
     await screen.findByText('Hello canvas')

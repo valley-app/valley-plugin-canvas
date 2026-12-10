@@ -140,9 +140,11 @@ interface GestureOptions {
   onContextMenuAt(target: Element | null, client: Point): void
   /** The width/height ratio a card's resize keeps (a picture's natural shape), or null. */
   aspectRatioOf(node: CanvasNode): number | null
+  /** Whether a menu this editor opened is still showing. */
+  menuOpen(): boolean
 }
 
-export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, selection, setModelBoth, apply, pushUndo, scheduleSave, addOfKind, onCreateRect, onConnectDrop, onContextMenuAt, aspectRatioOf }: GestureOptions) {
+export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, selection, setModelBoth, apply, pushUndo, scheduleSave, addOfKind, onCreateRect, onConnectDrop, onContextMenuAt, aspectRatioOf, menuOpen }: GestureOptions) {
   const { viewportRef, spaceRef, localPoint, worldAt, setViewport, panViewport, viewportSize } = viewport
   const { selectionRef, editingRef, selectedEdgeRef, extraEdgesRef, replaceSelection, expandWithGroups, setSelectedEdge, setExtraEdges, setEditingId, setEditingEdgeLabel } = selection
   const [marquee, setMarquee] = React.useState<{ x: number; y: number; width: number; height: number } | null>(null)
@@ -325,6 +327,8 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
     if (readOnlyRef.current || e.button !== 0) return
     e.preventDefault()
     capturePointer(rootRef.current, e.pointerId)
+    // A menu still open closes on this press, as on any other press on the board; otherwise the card keeps its text focus.
+    if (menuOpen()) rootRef.current?.focus()
     replaceSelection(new Set([node.id]))
     setSelectedEdge(null)
     gestureStartRef.current = modelRef.current
@@ -336,6 +340,8 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
     if (readOnlyRef.current || e.button !== 0) return
     e.preventDefault()
     capturePointer(rootRef.current, e.pointerId)
+    // The board takes focus, so an open menu closes and the drop menu returns focus here.
+    rootRef.current?.focus()
     const anchor = sideAnchor(nodeRect(node), side)
     // Drawing a connection clears the selection, as in the reference.
     replaceSelection(new Set())

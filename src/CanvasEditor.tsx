@@ -152,6 +152,12 @@ type Modal =
 
 const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner: CanvasOwner; mountedView?: MountedPluginView }): ReturnType<typeof React.createElement> => {
   const api = owner.api
+  // The host closes its menus when the board's frame takes focus; presses that keep focus put the board in front first.
+  const openMenus = React.useRef(0)
+  const openMenu = (items: MenuItems, at: Parameters<typeof api.ui.openMenu>[1]): Promise<string | null> => {
+    openMenus.current++
+    return api.ui.openMenu(items, at).finally(() => { openMenus.current-- })
+  }
   const document = React.useMemo(() => canvasDocument(owner, relPath), [owner, relPath])
   const context = React.useMemo(() => ({ mounted: true, signature: '', signedRevision: '', revisionOf: null as CanvasData | null, documentRevision: '', revision: 0, draftRevision: 0, draftSignature: '', rawDrafts: new Set<string>() }), [document, mountedView?.mountId, mountedView?.generation])
   const latestContext = React.useRef(context)
@@ -441,7 +447,7 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
 
   const onCreateRect = (rect: Rect, client: Point): void => {
     if (!isViewActive()) return
-    void api.ui.openMenu(creationItems({ x: rect.x, y: rect.y }, rect), client)
+    void openMenu(creationItems({ x: rect.x, y: rect.y }, rect), client)
   }
 
   /** Files a note links to (wiki links and Markdown links), resolved in the realm, at most {@link LINKED_FILE_LIMIT}. */
@@ -503,7 +509,7 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
         { id: 'note', label: uiText('auto.f4ee7eb1d857'), icon: <FileTextIcon />, onSelect: () => pickFile('note', fileCard) },
         ...(links.length ? [{ type: 'separator' as const }, ...links.map((path) => ({ id: `link:${path}`, label: displayName(path), icon: <FileTextIcon />, onSelect: () => fileCard(path) }))] : [])
       ]
-      await api.ui.openMenu(items, client)
+      await openMenu(items, client)
       // The board's own window: timers of the hidden plugin frame run late.
       const win = rootRef.current?.ownerDocument.defaultView
       if (win) win.setTimeout(done, 50)
@@ -601,7 +607,7 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
     apply(setNodeRect(modelRef.current, node.id, rect), uiText('auto.fd41e3156204'))
   }
 
-  const gestures = useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport: viewportState, selection: selectionState, setModelBoth, apply, pushUndo, scheduleSave, addOfKind, onCreateRect, onConnectDrop, onContextMenuAt: (target, client) => openContextMenu(target, client), aspectRatioOf })
+  const gestures = useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport: viewportState, selection: selectionState, setModelBoth, apply, pushUndo, scheduleSave, addOfKind, onCreateRect, onConnectDrop, onContextMenuAt: (target, client) => openContextMenu(target, client), aspectRatioOf, menuOpen: () => openMenus.current > 0 })
   const { marquee, preview, ghost, snapGuides, draggingIds, panning, onRootPointerDown, onRootPointerMove, onRootPointerUp, onNodePointerDown, onResizeStart, onConnectStart, onCreateStart, onEdgePointerDown, onSelectionPointerDown, cancelInteraction } = gestures
   interactionActive.current = gestures.isInteracting
   const Node = memoized(NodeView)
@@ -812,7 +818,7 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
   const justify = (axis: 'horizontal' | 'vertical'): void => nativeSelectionAction(`justify-${axis}`)
   const openAlignMenu = (anchor: HTMLElement): void => {
     const r = anchor.getBoundingClientRect()
-    void api.ui.openMenu([
+    void openMenu([
       { id: 'align-left', label: uiText('canvas.align.left'), icon: <AlignStartVerticalIcon />, onSelect: () => align('left') },
       { id: 'align-center', label: uiText('canvas.align.center'), icon: <AlignCenterVerticalIcon />, onSelect: () => align('center') },
       { id: 'align-right', label: uiText('canvas.align.right'), icon: <AlignEndVerticalIcon />, onSelect: () => align('right') },
@@ -838,7 +844,7 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
     const current = lineDirection(edge)
     const set = (fromEnd: 'none' | 'arrow', toEnd: 'none' | 'arrow'): void => apply(setEdgeEnds(modelRef.current, edge.id, fromEnd, toEnd), uiText('canvas.menu.lineDirection'))
     const r = anchor.getBoundingClientRect()
-    void api.ui.openMenu([
+    void openMenu([
       { id: 'none', label: uiText('canvas.direction.none'), icon: <LineHorizontalIcon />, type: 'checkbox', checked: current === 'none', onSelect: () => set('none', 'none') },
       { id: 'one', label: uiText('canvas.direction.one'), icon: <ArrowRightIcon />, type: 'checkbox', checked: current === 'one', onSelect: () => set('none', 'arrow') },
       { id: 'both', label: uiText('canvas.direction.both'), icon: <MoveHorizontalIcon />, type: 'checkbox', checked: current === 'both', onSelect: () => set('arrow', 'arrow') }
@@ -853,7 +859,7 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
     const style = (value: 'cover' | 'ratio' | 'repeat'): void => apply(updateNode(modelRef.current, group.id, { backgroundStyle: value } as Partial<GroupNode>), uiText('canvas.menu.editBackground'))
     const current = group.backgroundStyle ?? 'cover'
     const r = anchor.getBoundingClientRect()
-    void api.ui.openMenu([
+    void openMenu([
       { id: 'replace', label: uiText('canvas.background.replace'), icon: <RepeatIcon />, onSelect: choose },
       { id: 'remove', label: uiText('canvas.background.remove'), icon: <ImageOffIcon />, onSelect: () => {
         const data = modelRef.current
@@ -1060,16 +1066,16 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
     if (edge) {
       replaceSelection(new Set())
       setSelectedEdge(edge.id)
-      void api.ui.openMenu(edgeMenuItems(edge, world), at)
+      void openMenu(edgeMenuItems(edge, world), at)
       return
     }
     if (nodeId) {
       if (!selectionRef.current.has(nodeId)) selectSingleNode(nodeId)
       const node = nodeById(modelRef.current, nodeId)
-      if (node) void nodeMenuItems(node).then((items) => { if (isViewActive()) void api.ui.openMenu(items, at) })
+      if (node) void nodeMenuItems(node).then((items) => { if (isViewActive()) void openMenu(items, at) })
       return
     }
-    void api.ui.openMenu([
+    void openMenu([
       ...creationItems(world),
       { type: 'separator' },
       { id: 'undo', label: uiText('auto.39fc72124884'), icon: <UndoIcon />, onSelect: doUndo },
