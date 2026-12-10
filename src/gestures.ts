@@ -117,7 +117,7 @@ type Interaction =
   /** Mod-drag on the board: draw the size of a card, then pick its kind. */
   | { type: 'create-rect'; startScreen: Point }
   /** Press on a connection: a click selects it (or edits its label when it was already selected), a drag moves its nearer end. */
-  | { type: 'edge'; edge: CanvasEdge; startScreen: Point; wasSelected: boolean }
+  | { type: 'edge'; edge: CanvasEdge; startScreen: Point; wasSelected: boolean; before: { nodes: Set<string>; edge: string | null; extra: Set<string> } }
 
 interface GestureOptions {
   rootRef: RefObject<HTMLDivElement>
@@ -230,8 +230,9 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
     rootRef.current?.focus()
     setEditingEdgeLabel(null)
     const wasSelected = !e.shiftKey && selectedEdgeRef.current === edge.id && selectionRef.current.size === 0 && extraEdgesRef.current.size === 0
+    const before = { nodes: new Set(selectionRef.current), edge: selectedEdgeRef.current, extra: new Set(extraEdgesRef.current) }
     selectEdge(edge, e.shiftKey)
-    if (!readOnlyRef.current && !e.shiftKey) setInteraction({ type: 'edge', edge, startScreen: localPoint(e.clientX, e.clientY), wasSelected })
+    if (!readOnlyRef.current && !e.shiftKey) setInteraction({ type: 'edge', edge, startScreen: localPoint(e.clientX, e.clientY), wasSelected, before })
   }
 
   /** The model while dragging: copies made (or not) from the gesture's start, moving cards brought to the front. */
@@ -399,8 +400,8 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
       const fromAnchor = sideAnchor(nodeRect(from), validSide(it.edge.fromSide) ?? chooseSide(nodeRect(from), nodeRect(to)))
       const toAnchor = sideAnchor(nodeRect(to), validSide(it.edge.toSide) ?? chooseSide(nodeRect(to), nodeRect(from)))
       const end = Math.hypot(start.x - fromAnchor.x, start.y - fromAnchor.y) < Math.hypot(start.x - toAnchor.x, start.y - toAnchor.y) ? 'from' : 'to'
-      // The press selected the connection; dragging it into a reconnect drops that selection again.
-      if (!it.wasSelected) { replaceSelection(new Set()); setSelectedEdge(null) }
+      // The press selected the connection; dragging it into a reconnect gives back the selection from before the press.
+      if (!it.wasSelected) { replaceSelection(it.before.nodes); setSelectedEdge(it.before.edge); setExtraEdges(it.before.extra) }
       startReconnect(sample, it.edge, end)
       return
     }

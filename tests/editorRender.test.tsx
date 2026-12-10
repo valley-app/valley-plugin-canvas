@@ -340,6 +340,10 @@ describe('CanvasEditor', () => {
     const root = container.querySelector('.canvas-root')!
     const hit = vi.fn(() => container.querySelector('[data-node-id="c"]'))
     Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: hit })
+    const card = container.querySelector('[data-node-id="c"]') as HTMLElement
+    fireEvent.pointerDown(card, { button: 0, pointerId: 2, clientX: 850, clientY: 50 })
+    fireEvent.pointerUp(card, { pointerId: 2, clientX: 850, clientY: 50 })
+    expect(canvasSession('Test.canvas')!.get().nodeIds).toEqual(['c'])
     // Dragging a connection moves its nearer end: press beside the end, then drag.
     const path = container.querySelector('[data-edge-id="e1"] .canvas-interaction-path')!
     const near = end === 'from' ? { clientX: 205, clientY: 50 } : { clientX: 395, clientY: 50 }
@@ -347,8 +351,9 @@ describe('CanvasEditor', () => {
     fireEvent.pointerMove(root, { pointerId: 3, buttons: 1, clientX: 600, clientY: 30 })
     fireEvent.pointerUp(root, { pointerId: 3, clientX: 800, clientY: 20 })
     expect(canvasSession('Test.canvas')?.get().data.edges[0]).toMatchObject({ ...data.edges[0], [end + 'Node']: 'c', [end + 'Side']: 'left' })
-    // A press that turns into a reconnect leaves nothing selected, as the reference does.
+    // A press that turns into a reconnect gives back the selection from before the press.
     expect(container.querySelector('.canvas-edge.is-focused')).toBeNull()
+    expect(canvasSession('Test.canvas')!.get().nodeIds).toEqual(['c'])
     hit.mockReturnValue(null)
     const moved = canvasSession('Test.canvas')!.get().data.edges[0]
     const again = end === 'from' ? { clientX: 805, clientY: 50 } : { clientX: 395, clientY: 50 }
