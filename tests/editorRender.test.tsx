@@ -937,6 +937,18 @@ describe('CanvasEditor board mechanics', () => {
     expect(nodeOf('a')).toMatchObject({ x: -30, y: 0, width: 270, height: 130 })
   })
 
+  it('lets the focused card\'s border strips punch through its own host widget, not the cards stacked above it', async () => {
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas({ nodes: [card('a', 0, 0, 200, 100), card('b', 300, 0)], edges: [] }) })
+    await screen.findByText('a')
+    const strips = (id: string): (string | null)[] => [...nodeEl(container, id).querySelectorAll('.canvas-node-resizer')].map((el) => el.getAttribute('data-plugin-widget-occluder'))
+    expect(strips('a').every((v) => v === null)).toBe(true)
+    click(container, 'a', { clientX: 100, clientY: 50 })
+    const layer = Number(nodeEl(container, 'a').getAttribute('data-plugin-widget-layer'))
+    expect(strips('a')).toHaveLength(8)
+    expect(strips('a').every((v) => v === String(layer + 0.5))).toBe(true)
+    expect(strips('b').every((v) => v === null)).toBe(true)
+  })
+
   it('moves the selection with Shift held instead of deselecting, and deselects on a Shift-click without movement', async () => {
     sizePane()
     const { container } = mountWith({ 'Test.canvas': serializeCanvas({ nodes: [card('a', 0, 0, 200, 100), card('b', 300, 0, 200, 100)], edges: [] }) })

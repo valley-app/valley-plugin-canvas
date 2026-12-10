@@ -153,3 +153,5 @@ working on the board during a save no longer stops autosave with an error banner
 A board closed with an unsaved draft and opened again reports that draft as its own,
 so the host hands the closed view's hold on the file to it and its saves go through.
 Reload from disk discards the draft, clears the error and starts a fresh undo history.
+On the selected card the border strips cut through its text, so a press on the inner half of
+a side dot starts a connection and a press just inside an edge resizes, as on the outer half.

@@ -153,6 +153,8 @@ export const NodeView = (props: NodeViewProps): ReturnType<typeof React.createEl
   // cards below it. Groups are translucent and never hide anything.
   const layer = { [WIDGET_LAYER]: zIndex, ...(isGroup ? {} : { [WIDGET_OCCLUDER]: zIndex }) }
   const interactive = focused && !dragging
+  // The focused card's host widget takes presses; its border strips punch through it so their inner half still resizes and connects.
+  const stripOccluder = interactive ? { [WIDGET_OCCLUDER]: zIndex + 0.5 } : {}
 
   return (
     <div
@@ -191,6 +193,7 @@ export const NodeView = (props: NodeViewProps): ReturnType<typeof React.createEl
                 key={handle}
                 className="canvas-node-resizer"
                 data-resize={handle}
+                {...stripOccluder}
                 onPointerDown={(e) => props.onResizeStart(e, node, handle)}
                 onDoubleClick={(e) => { e.stopPropagation(); props.onResizerDoubleClick?.(node, handle) }}
               >
