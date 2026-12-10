@@ -72,7 +72,7 @@ const Minimap = ({ data }: { data: CanvasData }): ReturnType<typeof React.create
     <svg className="canvas-minimap" viewBox={viewBox} preserveAspectRatio="xMidYMid meet" style={{ aspectRatio: `${bounds.width + pad * 2} / ${bounds.height + pad * 2}` }}>
       {data.nodes.filter((node) => node.type === 'group').map(rect)}
       {data.edges.map((edge) => {
-        const geom = edgeGeometry(edge, nodes, 0)
+        const geom = edgeGeometry(edge, nodes)
         if (!geom) return null
         return <path key={edge.id} className={geom.color ? 'is-themed' : undefined} style={{ ...(geom.color ? { ['--canvas-color' as string]: geom.color } : {}), strokeWidth: scale }} d={geom.path} />
       })}

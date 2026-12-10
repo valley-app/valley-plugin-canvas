@@ -159,7 +159,7 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
     return api.ui.openMenu(items, at).finally(() => { openMenus.current-- })
   }
   const document = React.useMemo(() => canvasDocument(owner, relPath), [owner, relPath])
-  const context = React.useMemo(() => ({ mounted: true, signature: '', signedRevision: '', revisionOf: null as CanvasData | null, documentRevision: '', revision: 0, draftRevision: 0, draftSignature: '', rawDrafts: new Set<string>() }), [document, mountedView?.mountId, mountedView?.generation])
+  const context = React.useMemo(() => ({ mounted: true, signature: '', signedRevision: '', revision: 0, draftRevision: 0, draftSignature: '', rawDrafts: new Set<string>() }), [document, mountedView?.mountId, mountedView?.generation])
   const latestContext = React.useRef(context)
   latestContext.current = context
   const isViewActive = React.useCallback(() => context.mounted && latestContext.current === context && owner.isActive(), [context, owner])
@@ -272,10 +272,11 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
   // Remember where the board was left (and whether it was read-only) for the next time it opens.
   React.useEffect(() => {
     const cache = api.cache
-    const rect = viewportSize()
-    if (!fitted.done || typeof cache?.set !== 'function' || !rect || rect.width <= 0) return
+    if (!fitted.done || typeof cache?.set !== 'function') return
+    // Measured when the timer fires, not on every viewport frame: measuring forces a layout.
     const timer = setTimeout(() => {
-      if (!owner.isActive()) return
+      const rect = viewportSize()
+      if (!owner.isActive() || !rect || rect.width <= 0) return
       void owner.run(() => cache.set(VIEW_CACHE, relPath, { ...toCenterView(viewport, rect.width, rect.height), readOnly })).catch(() => {})
     }, 400)
     return () => clearTimeout(timer)
@@ -286,8 +287,7 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
   bridgeRef.current = {
     get: () => {
       const current = document.get()
-      if (context.revisionOf !== current.data) { context.revisionOf = current.data; context.documentRevision = serializeCanvas(current.data) }
-      const state = { data: current.data, viewport: viewportRef.current, nodeIds: [...selectionRef.current], edgeId: selectedEdgeRef.current, readOnly: readOnly || document.isFrozen() || current.invalid || current.busy || !current.ready || !isViewActive(), locked: readOnly, ready: current.ready && isViewActive(), invalid: current.invalid, revision: context.documentRevision, error: current.error, controlsBlocked: controlsBlocked(current) }
+      const state = { data: current.data, viewport: viewportRef.current, nodeIds: [...selectionRef.current], edgeId: selectedEdgeRef.current, readOnly: readOnly || document.isFrozen() || current.invalid || current.busy || !current.ready || !isViewActive(), locked: readOnly, ready: current.ready && isViewActive(), invalid: current.invalid, revision: serializeCanvas(current.data), error: current.error, controlsBlocked: controlsBlocked(current) }
       const signature = JSON.stringify({ ...state, data: undefined, revision: undefined })
       if (signature !== context.signature || state.revision !== context.signedRevision) { context.signature = signature; context.signedRevision = state.revision; context.revision++ }
       return { ...state, viewRevision: `canvas-view:${mountedView?.mountId ?? 'legacy'}:${mountedView?.generation ?? 0}:${context.revision}` }
@@ -1089,7 +1089,7 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
   /** A connection's own menu; "Follow connection" eases to the end whose side anchor is farther from where it was clicked. */
   const edgeMenuItems = (edge: CanvasEdge, at: Point): MenuItems => {
     const follow = (): void => {
-      const geom = edgeGeometry(edge, new Map(modelRef.current.nodes.map((node) => [node.id, node])), zm)
+      const geom = edgeGeometry(edge, new Map(modelRef.current.nodes.map((node) => [node.id, node])))
       const far = geom && nodeById(modelRef.current, nearerEnd(at, geom.from, geom.to) === 'from' ? edge.toNode : edge.fromNode)
       if (far) fitTo([far], true)
     }
@@ -1108,7 +1108,7 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
   const menuAnchor = React.useMemo((): Point | null => {
     if (editingId || preview || marquee || draggingIds.size || panning) return null
     if (selectedEdgeObj) {
-      const geom = edgeGeometry(selectedEdgeObj, nodesById, zm)
+      const geom = edgeGeometry(selectedEdgeObj, nodesById)
       if (!geom) return null
       // Above the label (or where a label would sit): 20 screen px over the middle less half a label height.
       const p = worldToScreen(viewport, geom.mid.x, geom.mid.y - 20 / viewport.zoom - EDGE_LABEL_HEIGHT / 2)

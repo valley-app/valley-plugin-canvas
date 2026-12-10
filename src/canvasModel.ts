@@ -307,13 +307,20 @@ function serializeList(key: string, items: readonly unknown[]): string {
  * Node order IS z-order (spec: "Nodes are placed in the array in ascending order
  * by z-index"), so the array is written exactly as held — never sorted.
  */
+// Canvas data is never changed in place (every edit builds new objects), so one object always serializes to the same text.
+const serialized = new WeakMap<CanvasData, string>()
+
 export function serializeCanvas(data: CanvasData): string {
+  const known = serialized.get(data)
+  if (known !== undefined) return known
   const parts = [
     serializeList('nodes', withPreserved(data.nodes, data.preserved?.nodes)),
     serializeList('edges', withPreserved(data.edges, data.preserved?.edges))
   ]
   for (const [key, value] of Object.entries(data.extra ?? {})) parts.push(`\t${JSON.stringify(key)}:${JSON.stringify(value)}`)
-  return `{\n${parts.join(',\n')}\n}`
+  const text = `{\n${parts.join(',\n')}\n}`
+  serialized.set(data, text)
+  return text
 }
 
 export const EMPTY_CANVAS = serializeCanvas({ nodes: [], edges: [] })

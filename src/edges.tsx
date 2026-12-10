@@ -47,22 +47,22 @@ export interface EdgeGeom {
   box: Rect
 }
 
-/** Card and edge objects are replaced on every change, so geometry is reused until either end or the zoom moves. */
-const geometryCache = new WeakMap<CanvasEdge, { a: CanvasNode; b: CanvasNode; zm: number; geom: EdgeGeom }>()
+/** Card and edge objects are replaced on every change, so geometry is reused until either end moves. */
+const geometryCache = new WeakMap<CanvasEdge, { a: CanvasNode; b: CanvasNode; geom: EdgeGeom }>()
 
 /** Where an edge runs, or null when either end is not on the board. */
-export function edgeGeometry(edge: CanvasEdge, nodes: Map<string, CanvasNode>, zm: number): EdgeGeom | null {
+export function edgeGeometry(edge: CanvasEdge, nodes: Map<string, CanvasNode>): EdgeGeom | null {
   const a = nodes.get(edge.fromNode)
   const b = nodes.get(edge.toNode)
   if (!a || !b) return null
   const cached = geometryCache.get(edge)
-  if (cached && cached.a === a && cached.b === b && cached.zm === zm) return cached.geom
-  const geom = computeEdgeGeometry(edge, a, b, zm)
-  geometryCache.set(edge, { a, b, zm, geom })
+  if (cached && cached.a === a && cached.b === b) return cached.geom
+  const geom = computeEdgeGeometry(edge, a, b)
+  geometryCache.set(edge, { a, b, geom })
   return geom
 }
 
-function computeEdgeGeometry(edge: CanvasEdge, a: CanvasNode, b: CanvasNode, zm: number): EdgeGeom {
+function computeEdgeGeometry(edge: CanvasEdge, a: CanvasNode, b: CanvasNode): EdgeGeom {
   const ra = nodeRect(a)
   const rb = nodeRect(b)
   const fromSide = validSide(edge.fromSide) ?? chooseSide(ra, rb)
@@ -134,8 +134,8 @@ export const EdgeLayer = (props: EdgeLayerProps): ReturnType<typeof React.create
   // overflow in Chromium, so edges drawn at world coords were being culled.
   const bounds = React.useMemo(() => boundsOf(data.nodes), [data.nodes])
   const all = React.useMemo(() => data.edges
-    .map((edge) => edgeGeometry(edge, nodesById, zm))
-    .filter((g): g is EdgeGeom => g !== null), [data.edges, nodesById, zm])
+    .map((edge) => edgeGeometry(edge, nodesById))
+    .filter((g): g is EdgeGeom => g !== null), [data.edges, nodesById])
   const { visible, selectedEdges } = props
   const isSelected = (id: string): boolean => selectedEdge === id || Boolean(selectedEdges?.has(id))
   const geoms = visible ? all.filter((g) => isSelected(g.edge.id) || editingLabel === g.edge.id || rectsIntersect(visible, g.box)) : all

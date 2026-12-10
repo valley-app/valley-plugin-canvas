@@ -138,6 +138,12 @@ export class CanvasDocument {
     this.historySequence++; notifyCanvas(this.owner)
   }
   get = (): CanvasDocumentSnapshot => this.snapshot
+  private writtenCanonical?: { text: string; canonical: string }
+  /** The last written file text as the editor serializes it; asked for on every editor snapshot. */
+  private writtenText(text: string): string {
+    if (this.writtenCanonical?.text !== text) this.writtenCanonical = { text, canonical: serializeCanvas(parseCanvas(text)) }
+    return this.writtenCanonical.canonical
+  }
   isFrozen = (): boolean => this.editorLeases.size > 0
   private currentEditor(view?: MountedPluginView): boolean { const editor = view && this.editors.get(view.mountId); return !view || Boolean(editor && editor.view.generation === view.generation && editor.active()) }
   attachEditor(view: MountedPluginView, local: () => { revision: number; dirty: boolean; active: boolean }, freeze: (value: boolean) => void): () => void {
@@ -146,7 +152,7 @@ export class CanvasDocument {
       const state = local()
       return {
         revision: `canvas-draft:${view.mountId}:${view.generation}:${this.revision}:${state.revision}`,
-        dirty: state.dirty || (same(this.pendingView) || !this.pendingView) && (this.dirty || this.written !== null && serializeCanvas(this.snapshot.data) !== serializeCanvas(parseCanvas(this.written)) || this.pendingContent !== undefined && this.pendingContent !== this.written),
+        dirty: state.dirty || (same(this.pendingView) || !this.pendingView) && (this.dirty || this.written !== null && serializeCanvas(this.snapshot.data) !== this.writtenText(this.written) || this.pendingContent !== undefined && this.pendingContent !== this.written),
         readiness: this.snapshot.error || this.journalFailure ? 'uncertain' : !this.snapshot.ready || this.loading ? 'loading' : same(this.pendingView) && (this.snapshot.busy || this.writes > 0) ? 'saving' : 'ready'
       }
     }
@@ -326,7 +332,7 @@ export class CanvasDocument {
     if (!this.owner.isActive() || !this.leases || !this.currentEditor(view) || this.isFrozen() || this.snapshot.busy || !this.snapshot.ready || this.snapshot.invalid) return
     this.pendingView = view
     this.revision++
-    this.dirty = this.written !== null && serializeCanvas(data) !== serializeCanvas(parseCanvas(this.written))
+    this.dirty = this.written !== null && serializeCanvas(data) !== this.writtenText(this.written)
     this.publish({ data })
     if (this.dirty) this.retain()
   }
