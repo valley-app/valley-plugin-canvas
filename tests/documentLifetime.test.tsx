@@ -117,6 +117,37 @@ describe('mounted Canvas draft admission', () => {
     expect(await providers.get('left')!.getSnapshot()).toMatchObject({ dirty: false })
     offLeft(); offRight(); detach()
   })
+  it('saves when only the editor UI moved while the save waited, and refuses a stale board', async () => {
+    // Dev app, 10 Dec: an edge label committed, then the next press on the board moved the editor's draft revision while
+    // the save waited for its journal; the host refused the save and the banner stopped autosave until Retry save.
+    const { mock, owner } = setup()
+    const { document, detach } = await ready(owner)
+    let provider!: PluginEditorProvider
+    const raw = { revision: 0, dirty: false, active: true }
+    const write = mock.api.realm.writeFileGuarded
+    let pressDuringCheck = true
+    const save = vi.fn(async (target: MountedPluginView, content: string, expected: Parameters<typeof write>[2], revision: string) => {
+      if (pressDuringCheck) { pressDuringCheck = false; raw.revision++ }
+      if ((await provider.getSnapshot()).revision !== revision) throw new Error('The plugin draft revision changed before saving.')
+      return write(target.filePath, content, expected)
+    })
+    Object.assign(mock.api.realm, { editors: { register: (_view: MountedPluginView, value: PluginEditorProvider) => { provider = value; return () => {} }, save } })
+    const mounted = view('ui')
+    const off = document.attachEditor(mounted, () => raw, () => {})
+    const drafts = mock.api.realm.drafts.write
+    vi.spyOn(mock.api.realm.drafts, 'write').mockImplementation(async (...args: Parameters<typeof drafts>) => { raw.revision++; return drafts(...args) })
+    document.setData(scene('Saved through a press'), mounted); document.schedule(document.get().data, mounted)
+    await document.flush()
+    expect(parseCanvas(await mock.api.realm.readFile('Test.canvas')).nodes[0]).toMatchObject({ text: 'Saved through a press' })
+    expect(document.get().error).toBe('')
+    expect(await provider.getSnapshot()).toMatchObject({ dirty: false, readiness: 'ready' })
+    // A host refusal while the board itself is unchanged and the editor UI did not move is not retried.
+    save.mockImplementationOnce(async () => { throw new Error('The exact plugin editor cannot begin a save now.') })
+    document.setData(scene('Refused'), mounted); document.schedule(document.get().data, mounted)
+    await expect(document.flush()).rejects.toThrow('cannot begin a save now')
+    expect(save).toHaveBeenCalledTimes(3)
+    off(); detach()
+  })
 })
 
 describe('durable Canvas recovery', () => {

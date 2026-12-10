@@ -345,9 +345,8 @@ export class CanvasDocument {
     if (!this.currentEditor(view)) throw new Error('The exact Canvas save owner is unavailable.')
     this.pendingView = view
     this.pendingContent = text
-    this.revision++
+    const revision = ++this.revision
     const editor = view ? this.editors.get(view.mountId) : undefined
-    const draftRevision = editor?.snapshot().revision
     await this.checkpoint(true)
     if (beforeWrite) await beforeWrite()
     this.owner.assertActive()
@@ -355,8 +354,17 @@ export class CanvasDocument {
     let result
     try {
       if (view) {
-        if (!editor || this.editors.get(view.mountId) !== editor || !draftRevision) throw new Error('The exact Canvas save owner is unavailable.')
-        result = await this.owner.api.realm.editors.save(view, text, this.baseline, draftRevision)
+        // The editor's draft revision also moves with its UI state (a press, a label editor closing), not only with the board:
+        // it is read when the save starts, and read again when only the UI moved while the host checked it.
+        for (let attempt = 0; ; attempt++) {
+          const draftRevision = editor?.snapshot().revision
+          if (!editor || this.editors.get(view.mountId) !== editor || !draftRevision || this.revision !== revision) throw new Error('The exact Canvas save owner is unavailable.')
+          try { result = await this.owner.api.realm.editors.save(view, text, this.baseline, draftRevision); break }
+          catch (reason) {
+            const unknown = (reason as { outcome?: string; outcomeUnknown?: boolean } | null)?.outcome === 'unknown' || Boolean((reason as { outcomeUnknown?: boolean } | null)?.outcomeUnknown)
+            if (attempt >= 2 || unknown || this.revision !== revision || this.editors.get(view.mountId) !== editor || editor.snapshot().revision === draftRevision) throw reason
+          }
+        }
       } else result = await this.owner.api.realm.writeFileGuarded(this.path, text, this.baseline)
     }
     catch (reason) {
