@@ -147,6 +147,8 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
   const { selectionRef, editingRef, selectedEdgeRef, extraEdgesRef, replaceSelection, expandWithGroups, setSelectedEdge, setExtraEdges, setEditingId, setEditingEdgeLabel } = selection
   const [marquee, setMarquee] = React.useState<{ x: number; y: number; width: number; height: number } | null>(null)
   const [preview, setPreview] = React.useState<ConnectPreview | null>(null)
+  // Each connection being drawn gets a number, so a closing drop menu clears only its own pending connection.
+  const connectSeq = React.useRef(0)
   const [ghost, setGhost] = React.useState<{ kind: CreateKind; x: number; y: number } | null>(null)
   const [panning, setPanning] = React.useState(false)
   const [snapGuides, setSnapGuides] = React.useState<SnapGuide[]>([])
@@ -338,6 +340,7 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
     // Drawing a connection clears the selection, as in the reference.
     replaceSelection(new Set())
     setSelectedEdge(null)
+    connectSeq.current++
     setInteraction({ type: 'connect', fromNode: node.id, fromSide: side, fromAnchor: anchor })
     setPreview({ fromNode: node.id, from: anchor, fromSide: side, to: anchor })
   }
@@ -349,6 +352,7 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
     const side = validSide(end === 'from' ? edge.toSide : edge.fromSide) ?? chooseSide(nodeRect(fixed), nodeRect(moving))
     const anchor = sideAnchor(nodeRect(fixed), side)
     capturePointer(rootRef.current, sample.pointerId)
+    connectSeq.current++
     setInteraction({ type: 'connect', fromNode: fixed.id, fromSide: side, fromAnchor: anchor, edgeId: edge.id, end })
     setPreview({ fromNode: fixed.id, from: anchor, fromSide: side, to: worldAt(sample) })
   }
@@ -623,7 +627,8 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
         apply(removeEdges(modelRef.current, new Set([it.edgeId])), 'Detach connection')
         setSelectedEdge(null)
       } else {
-        onConnectDrop({ node: it.fromNode, side: it.fromSide }, worldAt(e), { x: e.clientX, y: e.clientY }, () => setPreview(null))
+        const seq = connectSeq.current
+        onConnectDrop({ node: it.fromNode, side: it.fromSide }, worldAt(e), { x: e.clientX, y: e.clientY }, () => { if (connectSeq.current === seq) setPreview(null) })
       }
       return
     }

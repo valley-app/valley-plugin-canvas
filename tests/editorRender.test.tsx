@@ -424,6 +424,25 @@ describe('CanvasEditor', () => {
     expect(canvasSession('Test.canvas')!.get().data).toEqual(oneCard)
   })
 
+  it('lets a drop menu that closes late clear only its own pending connection, not the next one being drawn', async () => {
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas(oneCard) })
+    await screen.findByText('Hello canvas')
+    let close: (value: null) => void = () => {}
+    vi.spyOn(mock.api.ui, 'openMenu').mockImplementation(() => new Promise((resolve) => { close = resolve }))
+    const root = container.querySelector('.canvas-root')!
+    const point = (side: string): Element => container.querySelector(`.canvas-node-connection-point[data-side="${side}"]`)!
+    await act(async () => {
+      fireEvent.pointerDown(point('right'), { button: 0, pointerId: 5 })
+      fireEvent.pointerMove(root, { pointerId: 5, buttons: 1, clientX: 800, clientY: 400 })
+      fireEvent.pointerUp(root, { pointerId: 5, clientX: 800, clientY: 400 })
+    })
+    await waitFor(() => expect(mock.api.ui.openMenu).toHaveBeenCalled())
+    fireEvent.pointerDown(point('bottom'), { button: 0, pointerId: 6 })
+    fireEvent.pointerMove(root, { pointerId: 6, buttons: 1, clientX: 120, clientY: 500 })
+    await act(async () => { close(null); await new Promise((resolve) => setTimeout(resolve, 80)) })
+    expect(container.querySelector('[data-pending-edge]')).toHaveAttribute('data-from-side', 'bottom')
+  })
+
   it('offers a card or a note when a new connection is released onto empty space, placed facing back at the source', async () => {
     const { container } = mountWith({ 'Test.canvas': serializeCanvas(oneCard) })
     await screen.findByText('Hello canvas')
