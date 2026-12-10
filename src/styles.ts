@@ -452,6 +452,18 @@ textarea.canvas-path-label { resize: none; outline: none; min-width: calc(4em * 
   --canvas-icon-size: 28px;
   --canvas-icon-stroke: 1.5px;
 }
+.canvas-file-missing-actions { display: flex; flex-direction: column; align-items: stretch; gap: 6px; min-width: 50%; }
+.canvas-file-missing-actions button {
+  padding: 4px 10px;
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-sm);
+  background: var(--control-bg);
+  color: var(--text-color);
+  font: inherit;
+  cursor: pointer;
+}
+.canvas-file-missing-actions button:hover { background: var(--hover-bg); }
+.canvas-file-missing-actions button.mod-warning { border-color: transparent; background: var(--color-red, #e5484d); color: #fff; }
 .canvas-file-loading { height: 100%; }
 .canvas-link-edit { display: flex; align-items: center; height: 100%; padding: 0 12px; box-sizing: border-box; }
 .canvas-link-invalid { font-size: var(--small-font-size); font-weight: normal; color: var(--text-tertiary); }

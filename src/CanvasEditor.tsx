@@ -82,7 +82,7 @@ import {
   zoomMultiplier,
   HIT_TOLERANCE_PX
 } from './geometry'
-import { NodeView, useNaturalSizes } from './CanvasNode'
+import { NodeView, useNaturalSizes, type MissingFileAction } from './CanvasNode'
 import { EdgeLayer, edgeGeometry } from './edges'
 import { uiText } from './localization'
 import {
@@ -619,7 +619,8 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
     onStartEdit: useStableCallback((n: CanvasNode) => startEditing(n)),
     onCommit: useStableCallback((node: CanvasNode, patch: Partial<CanvasNode>) => commitNode(node, patch)),
     onCancelEdit: useStableCallback(() => setEditingId(null)),
-    onResizerDoubleClick: useStableCallback((node: CanvasNode, handle: ResizeHandle) => fitTextToContent(node, handle))
+    onResizerDoubleClick: useStableCallback((node: CanvasNode, handle: ResizeHandle) => fitTextToContent(node, handle)),
+    onMissingFile: useStableCallback((node: FileNode, action: MissingFileAction) => { void resolveMissingFile(node, action) })
   }
   const edgeHandlers = {
     onEdgePointerDown: useStableCallback(onEdgePointerDown),
@@ -713,6 +714,18 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
     apply(data, uiText('auto.f6fdbe48dc54'))
     setSelectedEdge(null)
     replaceSelection(new Set())
+  }
+  /** The actions a card whose file is gone offers. */
+  const resolveMissingFile = async (node: FileNode, action: MissingFileAction): Promise<void> => {
+    if (readOnlyRef.current) return
+    if (action === 'remove') {
+      apply(removeNodes(modelRef.current, new Set([node.id])), uiText('auto.f6fdbe48dc54'))
+      if (selectionRef.current.has(node.id)) replaceSelection(new Set([...selectionRef.current].filter((id) => id !== node.id)))
+    } else if (action === 'swap') {
+      pickFile('note', (path) => apply(updateNode(modelRef.current, node.id, { file: path } as Partial<FileNode>), uiText('canvas.file.swapAction')))
+    } else {
+      await owner.run(() => api.realm.writeFileGuarded(node.file, '', null))
+    }
   }
   const duplicateSelection = (): void => {
     if (readOnlyRef.current || selectionRef.current.size === 0) return

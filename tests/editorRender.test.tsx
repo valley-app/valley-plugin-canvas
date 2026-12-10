@@ -1681,6 +1681,45 @@ describe('CanvasEditor board mechanics', () => {
     expect(broken.container.querySelector('.canvas-empty-hint')).toBeNull()
   })
 
+  it('offers to create the note, swap the file or remove the card when a card\'s file is gone (measured live)', async () => {
+    const board = serializeCanvas({ nodes: [{ id: 'm', type: 'file', file: 'Gone.md', x: 0, y: 0, width: 300, height: 200 }, { id: 'p', type: 'file', file: 'Gone.png', x: 400, y: 0, width: 300, height: 200 }], edges: [] })
+    const { container } = mountWith({ 'Test.canvas': board })
+    const actions = (id: string): HTMLButtonElement[] => [...container.querySelectorAll<HTMLButtonElement>(`[data-node-id="${id}"] .canvas-file-missing-actions button`)]
+    await waitFor(() => expect(actions('m').map((button) => button.textContent)).toEqual(['Create new note', 'Swap file…', 'Remove']))
+    expect(actions('p').map((button) => button.textContent)).toEqual(['Swap file…', 'Remove'])
+    fireEvent.click(actions('p')[0])
+    await waitFor(() => expect(container.querySelector('.canvas-suggest')).toBeTruthy())
+    fireEvent.keyDown(container.querySelector('.canvas-suggest-input')!, { key: 'Escape' })
+    fireEvent.click(actions('p')[1])
+    await waitFor(() => expect(data().nodes.map((node) => node.id)).toEqual(['m']))
+    fireEvent.click(actions('m')[0])
+    await waitFor(async () => expect(await mock.api.realm.readFile('Gone.md')).toBe(''))
+    await act(async () => mock.emitRealmChanged({ changes: [{ relPath: 'Gone.md', kind: 'add' }] }))
+    await waitFor(() => expect(container.querySelector('[data-node-id="m"] .canvas-file-missing')).toBeNull())
+  })
+
+  it('draws a board\'s card on itself as its minimap, one level deep (measured live)', async () => {
+    const board = serializeCanvas({ nodes: [card('t', 0, 0, 300, 140), { id: 's', type: 'file', file: 'Test.canvas', x: 360, y: 0, width: 420, height: 300 }], edges: [] })
+    const { container } = mountWith({ 'Test.canvas': board })
+    const embed = await waitFor(() => { const el = container.querySelector('[data-node-id="s"] .canvas-minimap-embed'); expect(el).toBeTruthy(); return el! })
+    await waitFor(() => expect(embed.querySelectorAll('rect')).toHaveLength(2))
+    expect(embed.querySelector('.canvas-minimap-embed')).toBeNull()
+  })
+
+  it('shows no actions on a missing file\'s card in a read-only board', async () => {
+    sizePane()
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas({ nodes: [{ id: 'm', type: 'file', file: 'Gone.md', x: 0, y: 0, width: 300, height: 200 }], edges: [] }) })
+    await waitFor(() => expect(container.querySelector('.canvas-file-missing-actions')).toBeTruthy())
+    const root = rootOf(container)
+    fireEvent.pointerDown(root, { button: 2, pointerId: 1, clientX: 700, clientY: 500 })
+    fireEvent.pointerUp(root, { pointerId: 1, clientX: 700, clientY: 500 })
+    fireEvent.contextMenu(root, { clientX: 700, clientY: 500 })
+    await waitFor(() => expect(mock.menus.length).toBeGreaterThan(0))
+    await act(async () => { await mock.menus.at(-1)!.find((item) => item.label === 'Read-only')!.onSelect!({ newTab: false }) })
+    await waitFor(() => expect(container.querySelector('.canvas-file-missing-actions')).toBeNull())
+    expect(container.querySelector('.canvas-file-missing')).toBeTruthy()
+  })
+
   it('leaves the view where it is when a double-click creates a card that runs past the pane edge', async () => {
     sizePane()
     const { container } = mountWith({ 'Test.canvas': serializeCanvas({ nodes: [], edges: [] }) })

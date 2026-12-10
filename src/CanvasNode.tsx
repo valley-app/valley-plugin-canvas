@@ -18,6 +18,7 @@ import {
 import { RESIZE_HANDLES, groupZIndex, type ResizeHandle } from './geometry'
 import { FileCardIcon, FileImageIcon, LinkCardIcon, TextAlignIcon } from './icons'
 import { uiText } from './localization'
+import { CanvasMinimap } from './CanvasMinimap'
 
 /** Side strips carry the connection point for their side; corners only resize. */
 const HANDLE_SIDE: Partial<Record<ResizeHandle, EdgeSide>> = { n: 'top', e: 'right', s: 'bottom', w: 'left' }
@@ -91,7 +92,11 @@ export interface NodeViewProps {
   onCancelEdit: () => void
   /** Double-click on a resizer: a text card fits its height (top/bottom) or width (left/right) to its text. */
   onResizerDoubleClick?: (node: CanvasNode, handle: ResizeHandle) => void
+  /** A card whose file is gone: create the note, point the card at another file, or remove the card. */
+  onMissingFile?: (node: FileNode, action: MissingFileAction) => void
 }
+
+export type MissingFileAction = 'create' | 'swap' | 'remove'
 
 /**
  * Bands that sit above every unselected card while still ordering within
@@ -324,7 +329,7 @@ function renderBody(node: CanvasNode, editing: boolean, props: NodeViewProps): R
     case 'link':
       return <LinkBody owner={props.owner} node={node} editing={editing} zoom={props.zoom} onCommit={props.onCommit} onCancel={props.onCancelEdit} />
     case 'file':
-      return <FileCard owner={props.owner} sourcePath={props.sourcePath} node={node} editing={editing} onCommit={props.onCommit} onCancel={props.onCancelEdit} />
+      return <FileCard owner={props.owner} sourcePath={props.sourcePath} node={node} editing={editing} readOnly={props.readOnly} onMissingFile={props.onMissingFile} onCommit={props.onCommit} onCancel={props.onCancelEdit} />
   }
 }
 
@@ -502,6 +507,8 @@ const FileCard = (props: {
   sourcePath?: string
   node: FileNode
   editing: boolean
+  readOnly: boolean
+  onMissingFile?: (node: FileNode, action: MissingFileAction) => void
   onCommit: (node: CanvasNode, patch: Partial<CanvasNode>) => void
   onCancel: () => void
 }): ReturnType<typeof React.createElement> => {
@@ -513,11 +520,20 @@ const FileCard = (props: {
       <div className="canvas-file-missing">
         <FileCardIcon />
         <span>{uiText('canvas.file.missing', { path: node.file })}</span>
+        {!props.readOnly && props.onMissingFile && (
+          <div className="canvas-file-missing-actions">
+            {/\.md$/i.test(node.file) && <button type="button" onClick={() => props.onMissingFile!(node, 'create')}>{uiText('canvas.file.createNote')}</button>}
+            <button type="button" onClick={() => props.onMissingFile!(node, 'swap')}>{uiText('canvas.file.swap')}</button>
+            <button type="button" className="mod-warning" onClick={() => props.onMissingFile!(node, 'remove')}>{uiText('canvas.menu.remove')}</button>
+          </div>
+        )}
       </div>
     )
   }
   if (exists === null) return <div className="canvas-file-loading" />
   const kind = classifyFilePath(node.file)
+  // A board's card on itself shows its minimap, one level deep: a minimap draws cards as boxes, never their files.
+  if (node.file === props.sourcePath && /\.canvas$/i.test(node.file)) return <CanvasMinimap owner={owner} relPath={node.file} />
   if (kind === 'text') return <MarkdownFileBody owner={owner} node={node} editing={props.editing && isMarkdownFile(node)} onDone={props.onCancel} />
   // Every other file — images, audio, video, PDF, Bases, maps, drawings — is
   // shown by Valley's own viewer for it, the same one a note embed uses.
