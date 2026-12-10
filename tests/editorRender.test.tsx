@@ -972,6 +972,27 @@ describe('CanvasEditor board mechanics', () => {
     expect(selected()).toEqual(['b'])
   })
 
+  it('snaps a Shift-held move only along its free axis, never the held one', async () => {
+    sizePane()
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas({ nodes: [card('a', 0, -12, 200, 100), card('b', 400, 0, 200, 100)], edges: [] }) }, { snapToGrid: false, snapToObjects: true })
+    await screen.findByText('b')
+    act(() => { canvasSession('Test.canvas')!.restore({ viewport: { x: 0, y: 0, zoom: 1 } }) })
+    const root = rootOf(container)
+    root.setPointerCapture = vi.fn()
+    fireEvent.pointerDown(nodeEl(container, 'a'), { button: 0, pointerId: 5, clientX: 60, clientY: 40 })
+    fireEvent.pointerMove(root, { pointerId: 5, buttons: 1, clientX: 263, clientY: 42, shiftKey: true })
+    // b's top is 12 away on the held axis: within the snap reach, yet the card keeps its y.
+    expect(container.querySelectorAll('.canvas-snap-guide[data-orientation="h"]').length).toBe(0)
+    expect(container.querySelectorAll('.canvas-snap-guide[data-orientation="v"]').length).toBe(1)
+    fireEvent.pointerUp(root, { pointerId: 5, clientX: 263, clientY: 42 })
+    expect(nodeOf('a')).toMatchObject({ y: -12 })
+    fireEvent.pointerDown(nodeEl(container, 'a'), { button: 0, pointerId: 6, clientX: 260, clientY: 40 })
+    fireEvent.pointerMove(root, { pointerId: 6, buttons: 1, clientX: 260, clientY: 47 })
+    fireEvent.pointerUp(root, { pointerId: 6, clientX: 260, clientY: 47 })
+    // Without Shift the same card snaps onto b's top.
+    expect(nodeOf('a')).toMatchObject({ y: 0 })
+  })
+
   it('draws connection labels below cards and above groups, and lifts the one being edited', async () => {
     const board: CanvasData = { nodes: [card('a', 0, 0), card('b', 300, 0)], edges: [{ id: 'e', fromNode: 'a', toNode: 'b', label: 'via' }] }
     const { container } = mountWith({ 'Test.canvas': serializeCanvas(board) })

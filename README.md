@@ -19,7 +19,7 @@ Valley ships this core plugin as a verified release artifact in its application 
 | Zoom to fit / to selection | Shift+1 / Shift+2, or the controls and the selection menu |
 | Select | Click; Shift-click adds or removes a card or a connection (Shift-dragging a selected card moves the selection instead); drag on the board for a marquee, Shift-drag to toggle what it covers |
 | Select all | `Mod`+A |
-| Move | Drag; Shift keeps one axis; arrow keys move one grid step, Shift+arrow five |
+| Move | Drag; Shift keeps one axis, which then snaps to nothing; arrow keys move one grid step, Shift+arrow five |
 | Duplicate | Drag with Alt (macOS) or Ctrl (elsewhere), toggled live while dragging; `Mod`+D |
 | Drag without snapping | Hold Ctrl (macOS) or Alt (elsewhere) |
 | Resize | Drag an edge or a corner, from just outside the border to 10 px inside it; Shift keeps the shape; double-click the top or bottom edge of a text card to fit its height, a side to the narrowest width that wraps no more |

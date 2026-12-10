@@ -477,7 +477,10 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
       setDraggingIds((current) => current.size === base.moving.size && [...base.moving].every((id) => current.has(id)) ? current : new Set(base.moving))
       let dx = world.x - it.startWorld.x
       let dy = world.y - it.startWorld.y
-      if (sample.shiftKey) { if (Math.abs(dx) >= Math.abs(dy)) dy = 0; else dx = 0 }
+      // Shift holds the move on its dominant axis; the held axis snaps to nothing, as in the reference.
+      const held = sample.shiftKey ? (Math.abs(dx) >= Math.abs(dy) ? 'y' : 'x') : null
+      if (held === 'y') dy = 0
+      else if (held === 'x') dx = 0
       const movingNodes = base.data.nodes.filter((n) => base.moving.has(n.id))
       const startBounds = boundsOf(movingNodes)
       let guides: SnapGuide[] = []
@@ -492,9 +495,9 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
         const visible = visibleWorld()
         const targets = base.data.nodes.filter((n) => !base.moving.has(n.id) && (groups.length ? n.type === 'group' : n.type !== 'group') && inView(n, visible))
         const res = snapToObjects(sources.map((n) => ({ x: n.x + dx, y: n.y + dy, width: n.width, height: n.height })), targets, snapDistance(viewportRef.current.zoom))
-        if (res.dx !== 0 || res.guides.some((g) => g.orientation === 'v')) { dx += res.dx; snappedX = true }
-        if (res.dy !== 0 || res.guides.some((g) => g.orientation === 'h')) { dy += res.dy; snappedY = true }
-        guides = res.guides
+        if (held !== 'x' && (res.dx !== 0 || res.guides.some((g) => g.orientation === 'v'))) { dx += res.dx; snappedX = true }
+        if (held !== 'y' && (res.dy !== 0 || res.guides.some((g) => g.orientation === 'h'))) { dy += res.dy; snappedY = true }
+        guides = res.guides.filter((g) => (g.orientation === 'v' ? held !== 'x' : held !== 'y'))
       }
       if (startBounds) ({ dx, dy } = gridSnapSet(startBounds, dx, dy, grid(sample), { x: !snappedX, y: !snappedY }))
       const positions = new Map<string, Point>()
