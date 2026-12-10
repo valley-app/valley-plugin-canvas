@@ -399,6 +399,8 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
       const fromAnchor = sideAnchor(nodeRect(from), validSide(it.edge.fromSide) ?? chooseSide(nodeRect(from), nodeRect(to)))
       const toAnchor = sideAnchor(nodeRect(to), validSide(it.edge.toSide) ?? chooseSide(nodeRect(to), nodeRect(from)))
       const end = Math.hypot(start.x - fromAnchor.x, start.y - fromAnchor.y) < Math.hypot(start.x - toAnchor.x, start.y - toAnchor.y) ? 'from' : 'to'
+      // The press selected the connection; dragging it into a reconnect drops that selection again.
+      if (!it.wasSelected) { replaceSelection(new Set()); setSelectedEdge(null) }
       startReconnect(sample, it.edge, end)
       return
     }

@@ -347,6 +347,8 @@ describe('CanvasEditor', () => {
     fireEvent.pointerMove(root, { pointerId: 3, buttons: 1, clientX: 600, clientY: 30 })
     fireEvent.pointerUp(root, { pointerId: 3, clientX: 800, clientY: 20 })
     expect(canvasSession('Test.canvas')?.get().data.edges[0]).toMatchObject({ ...data.edges[0], [end + 'Node']: 'c', [end + 'Side']: 'left' })
+    // A press that turns into a reconnect leaves nothing selected, as the reference does.
+    expect(container.querySelector('.canvas-edge.is-focused')).toBeNull()
     hit.mockReturnValue(null)
     const moved = canvasSession('Test.canvas')!.get().data.edges[0]
     const again = end === 'from' ? { clientX: 805, clientY: 50 } : { clientX: 395, clientY: 50 }
