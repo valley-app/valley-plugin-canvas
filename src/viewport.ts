@@ -39,6 +39,8 @@ export const WHEEL_PAN_FACTOR = 0.93
 /** Two touch points closer together than this, in pixels, do not pinch yet. */
 const PINCH_THRESHOLD = 5
 
+interface PaneBox { left: number; top: number; rectWidth: number; rectHeight: number; width: number; height: number }
+
 export interface ViewportOptions {
   /** A Ctrl-wheel with no delta: the macOS two-finger double tap. */
   onSmartZoom?(point: Point): void
@@ -73,25 +75,53 @@ export function useCanvasViewport(rootRef: RefObject<HTMLDivElement>, options: V
   }, [publish, stopAnimation])
   const setAxis = (axis: 'x' | 'y', value: number): void => setViewport(current => ({ ...current, [axis]: value }))
 
-  const viewportSize = React.useCallback((): { width: number; height: number } | null => {
+  // The pane's box is read at most once per frame: reading layout on every
+  // wheel event and render forced the browser to lay out freshly mounted cards
+  // several times per frame during a zoom (G-22). A resize, scroll or window
+  // resize forgets it at once; the next frame forgets it anyway, because a
+  // transformed parent (a board embedded in a board) moves the pane without
+  // resizing it.
+  const boxRef = React.useRef<PaneBox | null>(null)
+  const paneBox = React.useCallback((): PaneBox | null => {
+    if (boxRef.current) return boxRef.current
     const root = rootRef.current
     if (!root) return null
     const rect = root.getBoundingClientRect()
-    return { width: root.clientWidth || rect.width, height: root.clientHeight || rect.height }
+    const box = { left: rect.left, top: rect.top, rectWidth: rect.width, rectHeight: rect.height, width: root.clientWidth || rect.width, height: root.clientHeight || rect.height }
+    const win = root.ownerDocument.defaultView
+    if (win?.requestAnimationFrame) {
+      boxRef.current = box
+      win.requestAnimationFrame(() => { if (boxRef.current === box) boxRef.current = null })
+    }
+    return box
   }, [rootRef])
+  const viewportSize = React.useCallback((): { width: number; height: number } | null => {
+    const box = paneBox()
+    return box ? { width: box.width, height: box.height } : null
+  }, [paneBox])
 
   React.useEffect(() => {
     const root = rootRef.current
     if (!root) return
+    const win = root.ownerDocument.defaultView
+    const forget = (): void => { boxRef.current = null }
     const update = (): void => {
+      forget()
       const next = viewportSize()
       if (next) setDimensions(previous => previous.width === next.width && previous.height === next.height ? previous : next)
     }
-    const Observer = root.ownerDocument.defaultView?.ResizeObserver
+    const Observer = win?.ResizeObserver
     const observer = Observer ? new Observer(update) : null
     observer?.observe(root)
+    win?.addEventListener('resize', forget)
+    root.ownerDocument.addEventListener('scroll', forget, true)
     update()
-    return () => observer?.disconnect()
+    return () => {
+      observer?.disconnect()
+      forget()
+      win?.removeEventListener('resize', forget)
+      root.ownerDocument.removeEventListener('scroll', forget, true)
+    }
   }, [rootRef, viewportSize])
 
   /**
@@ -150,13 +180,12 @@ export function useCanvasViewport(rootRef: RefObject<HTMLDivElement>, options: V
 
   // ── Viewport: wheel (pan / zoom) + space-to-pan tracking ─────────────────────
   const localPoint = React.useCallback((clientX: number, clientY: number): Point => {
-    const r = rootRef.current?.getBoundingClientRect()
-    const size = viewportSize()
+    const box = paneBox()
     return {
-      x: (clientX - (r?.left ?? 0)) * (r?.width ? (size?.width ?? r.width) / r.width : 1),
-      y: (clientY - (r?.top ?? 0)) * (r?.height ? (size?.height ?? r.height) / r.height : 1)
+      x: (clientX - (box?.left ?? 0)) * (box?.rectWidth ? box.width / box.rectWidth : 1),
+      y: (clientY - (box?.top ?? 0)) * (box?.rectHeight ? box.height / box.rectHeight : 1)
     }
-  }, [rootRef, viewportSize])
+  }, [paneBox])
   const worldAt = (e: { clientX: number; clientY: number }): Point => {
     const p = localPoint(e.clientX, e.clientY)
     return screenToWorld(viewportRef.current, p.x, p.y)

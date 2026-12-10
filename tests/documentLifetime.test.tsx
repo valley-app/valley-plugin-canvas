@@ -704,6 +704,37 @@ it('fits a previously hidden editor on resize and preserves subsequent user pan 
   } finally { mounted.unmount(); vi.unstubAllGlobals(); vi.restoreAllMocks() }
 })
 
+it('reads the pane box once per resize, not on every wheel event or render of a zoom', async () => {
+  const { owner } = setup()
+  let resize!: () => void
+  vi.stubGlobal('ResizeObserver', class { constructor(callback: () => void) { resize = callback } observe() {} disconnect() {} })
+  const mounted = render(<CanvasEditor relPath="Test.canvas" tab={TAB} />)
+  try {
+    await waitFor(() => expect(canvasSession('Test.canvas', owner)?.get().ready).toBe(true))
+    const root = mounted.container.querySelector('.canvas-root')!
+    const box = (left: number, width: number, height: number) => ({ x: left, y: 0, width, height, left, top: 0, right: left + width, bottom: height, toJSON: () => ({}) })
+    const measure = vi.spyOn(root, 'getBoundingClientRect').mockReturnValue(box(0, 800, 600))
+    act(() => resize())
+    act(() => canvasSession('Test.canvas', owner)?.restore({ viewport: { x: 0, y: 0, zoom: 1 } }))
+    measure.mockClear()
+    for (let step = 0; step < 6; step++) fireEvent.wheel(root, { clientX: 200, clientY: 150, ctrlKey: true, deltaY: -30 })
+    expect(measure.mock.calls.length).toBeLessThanOrEqual(1)
+    const zoomed = canvasSession('Test.canvas', owner)!.get().viewport
+    expect(zoomed.zoom).toBeGreaterThan(1)
+    // The world point under the pointer stays put: the cached box still maps the pointer.
+    expect((200 - zoomed.x) / zoomed.zoom).toBeCloseTo(200, 5)
+    // A resize forgets the box: the pane moved 100 px right, so the same client point is 100 px further left on the board.
+    measure.mockReturnValue(box(100, 800, 600))
+    measure.mockClear()
+    act(() => resize())
+    act(() => canvasSession('Test.canvas', owner)?.restore({ viewport: { x: 0, y: 0, zoom: 1 } }))
+    fireEvent.wheel(root, { clientX: 200, clientY: 150, ctrlKey: true, deltaY: -30 })
+    const moved = canvasSession('Test.canvas', owner)!.get().viewport
+    expect((100 - moved.x) / moved.zoom).toBeCloseTo(100, 5)
+    expect(measure).toHaveBeenCalledTimes(1)
+  } finally { mounted.unmount(); vi.unstubAllGlobals(); vi.restoreAllMocks() }
+})
+
 describe('exact Canvas mounted controls', () => {
   const left: MountedPluginView = { mountId: 'left-mount', generation: 1, area: 'main', paneId: 'left-pane', tabId: 'left-tab', filePath: 'Test.canvas', pluginId: 'canvas' }
   const right: MountedPluginView = { ...left, mountId: 'right-mount', paneId: 'right-pane', tabId: 'right-tab' }
@@ -759,6 +790,8 @@ describe('exact Canvas mounted controls', () => {
     try {
       const root = fixture.mounted.container.querySelector('.canvas-root')!
       vi.spyOn(root, 'getBoundingClientRect').mockReturnValue({ x: 0, y: 0, width: 800, height: 600, left: 0, top: 0, right: 800, bottom: 600, toJSON: () => ({}) })
+      // The pane's box is read at most once per frame: the stub takes effect from the next one.
+      await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
       await change(fixture, left, 'select-node', 'b')
       await change(fixture, left, 'fit-selection')
       expect(canvasMountedSession(left, fixture.owner).get().viewport).toEqual({ x: -100, y: 250, zoom: 1 })
