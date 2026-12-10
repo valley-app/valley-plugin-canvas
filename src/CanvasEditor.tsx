@@ -78,6 +78,7 @@ import {
   worldToScreen,
   zoomAt,
   zoomBy,
+  steppedZoomMultiplier,
   zoomMultiplier,
   HIT_TOLERANCE_PX
 } from './geometry'
@@ -109,6 +110,8 @@ const KEEP_MARGIN = 0.5
  * transform`) only while the view moves, and dropped this long after the last
  * step: a layer kept promoted stays rastered at a stale scale, and on a large
  * board zoomed out the browser then skips tiles and leaves cards unpainted.
+ * The zoom multiplier (`--zm`, connection geometry) settles on its exact value
+ * after the same pause.
  */
 const WORLD_IDLE_MS = 200
 /** Linked files a connection dropped from a note offers, at most. */
@@ -185,7 +188,12 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
   readOnlyRef.current = locked || document.isFrozen() || snapshot.busy || !snapshot.ready || !isViewActive()
 
   const nodesById = React.useMemo(() => new Map(model.nodes.map((n) => [n.id, n])), [model.nodes])
-  const zm = zoomMultiplier(viewport.zoom)
+  // The exact multiplier while the view rests at the zoom it last settled on; a
+  // stepped one while it zooms (see steppedZoomMultiplier and WORLD_IDLE_MS).
+  const [restZoom, setRestZoom] = React.useState(viewport.zoom)
+  const shownZm = React.useRef(zoomMultiplier(viewport.zoom))
+  const zm = viewport.zoom === restZoom ? zoomMultiplier(viewport.zoom) : steppedZoomMultiplier(shownZm.current, zoomMultiplier(viewport.zoom))
+  shownZm.current = zm
   const zoomedOut = Math.log2(viewport.zoom) <= ZOOMED_OUT_LOG2
 
   const setModelBoth = React.useCallback((next: CanvasData): void => {
@@ -1179,7 +1187,8 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
   const cullY = visibleWorld ? Math.floor(visibleWorld.y / cullCell) * cullCell - cullCell : 0
   const edgeCull = React.useMemo((): Rect | null => visibleWorld ? { x: cullX, y: cullY, width: cullCell * 3, height: cullCell * 3 } : null, [visibleWorld !== null, cullX, cullY, cullCell])
 
-  // will-change only while the view moves (see WORLD_IDLE_MS). Set on the
+  // will-change only while the view moves (see WORLD_IDLE_MS), and the exact
+  // zoom multiplier once it rests. will-change is set on the
   // element directly: no render for the flag, and React never owns it.
   const movedView = React.useRef(viewport)
   const idleTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -1189,7 +1198,7 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
     movedView.current = viewport
     world.style.willChange = 'transform'
     clearTimeout(idleTimer.current)
-    idleTimer.current = setTimeout(() => { world.style.willChange = '' }, WORLD_IDLE_MS)
+    idleTimer.current = setTimeout(() => { world.style.willChange = ''; setRestZoom(viewportRef.current.zoom) }, WORLD_IDLE_MS)
   }, [viewport])
   React.useEffect(() => () => clearTimeout(idleTimer.current), [])
 

@@ -1469,6 +1469,32 @@ describe('CanvasEditor board mechanics', () => {
     expect(world.style.willChange).toBe('')
   })
 
+  it('restyles the board for the zoom in quarter-octave steps while a pinch zooms, and exactly once the view rests', async () => {
+    sizePane()
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas(oneCard) })
+    await screen.findByText('Hello canvas')
+    const world = container.querySelector('.canvas-world') as HTMLElement
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
+    const zoom = (): number => view().zoom
+    const zm = (): number => Number(world.style.getPropertyValue('--zm'))
+    expect(zm()).toBeCloseTo(Math.sqrt(1 / zoom()), 10)
+    const rest = zm()
+    // A pinch a few percent in keeps the multiplier the board was styled with.
+    fireEvent.wheel(rootOf(container), { clientX: 400, clientY: 300, deltaY: -4, ctrlKey: true })
+    expect(zoom()).not.toBe(1)
+    expect(zm()).toBe(rest)
+    // Past a quarter octave of zoom it steps to the exact value at once.
+    for (let i = 0; i < 12 && Math.log2(zoom()) < 0.3; i++) fireEvent.wheel(rootOf(container), { clientX: 400, clientY: 300, deltaY: -10, ctrlKey: true })
+    expect(Math.log2(zoom())).toBeGreaterThan(0.25)
+    const stepped = zm()
+    expect(stepped).not.toBe(rest)
+    fireEvent.wheel(rootOf(container), { clientX: 400, clientY: 300, deltaY: -2, ctrlKey: true })
+    expect(zm()).toBe(stepped)
+    expect(zm()).not.toBeCloseTo(Math.sqrt(1 / zoom()), 10)
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
+    expect(zm()).toBeCloseTo(Math.sqrt(1 / zoom()), 10)
+  })
+
   it('opens an empty board with the world origin at the centre of the pane', async () => {
     sizePane()
     mountWith({ 'Test.canvas': serializeCanvas({ nodes: [], edges: [] }) })

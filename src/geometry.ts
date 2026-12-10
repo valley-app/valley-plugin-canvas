@@ -75,6 +75,16 @@ export function zoomMultiplier(zoom: number): number {
   return Math.sqrt(1 / zoom)
 }
 
+/**
+ * The multiplier shown while the view moves: it keeps `shown` until the exact
+ * value is an eighth of an octave away (a quarter octave of zoom). Every change
+ * restyles each card and connection on the board, so a zoom gesture restyles
+ * them a few times instead of every frame (G-22); the view settles on `exact`.
+ */
+export function steppedZoomMultiplier(shown: number, exact: number): number {
+  return Math.abs(Math.log2(exact / shown)) < 1 / 8 ? shown : exact
+}
+
 export function worldToScreen(v: Viewport, wx: number, wy: number): Point {
   return { x: wx * v.zoom + v.x, y: wy * v.zoom + v.y }
 }

@@ -27,6 +27,7 @@ import {
   MIN_ZOOM,
   MIN_ZOOM_LOG2,
   zoomBy,
+  steppedZoomMultiplier,
   zoomMultiplier,
   zoomAt,
   autoPanDelta,
@@ -145,6 +146,14 @@ describe('viewport transforms', () => {
     expect(max).toBeLessThan(42)
     // A fixed spacing, for contrast: unusable at the bottom of the range.
     expect(24 * MIN_ZOOM).toBeLessThan(2)
+  })
+
+  it('steppedZoomMultiplier keeps the shown multiplier until the exact one is an eighth of an octave away', () => {
+    expect(steppedZoomMultiplier(2, 2)).toBe(2)
+    expect(steppedZoomMultiplier(2, 2 * 2 ** 0.12)).toBe(2)
+    expect(steppedZoomMultiplier(2, 2 / 2 ** 0.12)).toBe(2)
+    expect(steppedZoomMultiplier(2, 2 * 2 ** 0.13)).toBe(2 * 2 ** 0.13)
+    expect(steppedZoomMultiplier(2, 1)).toBe(1)
   })
 
   it('zoomMultiplier gives chrome back part of the scale, not all of it', () => {
