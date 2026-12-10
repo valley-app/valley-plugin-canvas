@@ -216,8 +216,7 @@ export function useCanvasViewport(rootRef: RefObject<HTMLDivElement>, options: V
       } else {
         const dx = (e.shiftKey && !e.deltaX ? -deltaPixels(e) : -e.deltaX) * WHEEL_PAN_FACTOR
         const dy = (e.shiftKey && !e.deltaX ? 0 : -deltaPixels(e)) * WHEEL_PAN_FACTOR
-        if (animated) animateViewport((v) => panBy(v, dx, dy))
-        else panViewport(dx, dy)
+        panViewport(dx, dy)
       }
     }
     root.addEventListener('wheel', onWheel, { passive: false })

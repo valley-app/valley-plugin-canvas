@@ -1324,7 +1324,7 @@ describe('CanvasEditor board mechanics', () => {
     expect([box.style.left, box.style.top, box.style.width, box.style.height]).toEqual(['20px', '0px', '280px', '120px'])
   })
 
-  it('eases a classic mouse wheel zoom, pans over unfocused cards, and leaves the wheel to a focused card that scrolls unless Ctrl is held', async () => {
+  it('eases a classic mouse wheel zoom but pans with it at once, pans over unfocused cards, and leaves the wheel to a focused card that scrolls unless Ctrl is held', async () => {
     sizePane()
     const { container } = mountWith({ 'Test.canvas': serializeCanvas(oneCard) })
     await screen.findByText('Hello canvas')
@@ -1348,6 +1348,11 @@ describe('CanvasEditor board mechanics', () => {
     expect(view()).toEqual({ ...shown, y: shown.y - 93 })
     fireEvent.wheel(content, { clientX: 400, clientY: 300, deltaY: 100, shiftKey: true })
     expect(view()).toEqual({ ...shown, x: shown.x - 93, y: shown.y - 93 })
+    // A classic mouse wheel notch pans in the same event, without easing (measured live).
+    const notch = createEvent.wheel(content, { clientX: 400, clientY: 300, deltaY: 100 })
+    Object.defineProperty(notch, 'wheelDeltaY', { value: -120 })
+    fireEvent(content, notch)
+    expect(view()).toEqual({ ...shown, x: shown.x - 93, y: shown.y - 186 })
     click(container, 'a')
     expect(nodeEl(container, 'a')).toHaveClass('is-focused')
     const still = view()
