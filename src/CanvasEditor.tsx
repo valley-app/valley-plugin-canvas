@@ -1334,6 +1334,13 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
         />
       )}
 
+      {snapshot.ready && !locked && !model.nodes.length && (
+        <div className="canvas-empty-hint" role="note">
+          <div>{uiText('canvas.emptyHint.create')}</div>
+          <div>{uiText('canvas.emptyHint.pan')}</div>
+          <div>{uiText('canvas.emptyHint.zoom', { mod: isMac ? '⌘' : 'Ctrl' })}</div>
+        </div>
+      )}
       <CardMenu owner={owner} readOnly={locked} onCreateStart={onCreateStart} onCreateClick={(kind) => addOfKind(kind)} />
 
       <Controls

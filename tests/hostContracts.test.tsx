@@ -113,6 +113,13 @@ describe('package host contracts', () => {
     expect(label).toContain('font-size: 1.5em')
     expect(label).toContain('line-height: 1;')
   })
+  it('aligns each paragraph of a card by its own script direction, as the reference does (measured live)', () => {
+    const dispose = injectStyles()
+    const css = document.querySelector('#canvas-plugin-styles')!.textContent!
+    dispose()
+    expect(css).toContain('.canvas-markdown :is(p, h1, h2, h3, h4, h5, h6, li) { unicode-bidi: plaintext; text-align: start; }')
+    expect(css).toContain('.canvas-file-missing-subpath {')
+  })
 
   it('owns and disposes its stylesheet in every theme', () => {
     for (const theme of ['dark', 'light']) {

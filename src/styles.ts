@@ -472,7 +472,10 @@ textarea.canvas-path-label { resize: none; outline: none; min-width: calc(4em * 
 .canvas-markdown-file { display: flex; flex-direction: column; height: 100%; }
 .canvas-markdown-file-body { position: relative; flex: 1 1 auto; min-height: 0; }
 .canvas-markdown-file .canvas-file-error { height: auto; }
+.canvas-empty-hint { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 5; padding: 12px 24px; border-radius: var(--radius-m, 8px); background: color-mix(in srgb, var(--accent-color) 12%, transparent); color: var(--accent-color); font-size: 1.25em; line-height: 1.5; text-align: center; white-space: nowrap; pointer-events: none; user-select: none; }
 .canvas-markdown { box-sizing: border-box; padding: 10px 14px; background: transparent; }
+.canvas-markdown :is(p, h1, h2, h3, h4, h5, h6, li) { unicode-bidi: plaintext; text-align: start; }
+.canvas-file-missing-subpath { box-sizing: border-box; margin: 0; padding: 10px 14px; font-size: var(--small-font-size); color: var(--text-muted); overflow-wrap: anywhere; }
 .canvas-text-editor { height: 100%; overflow: auto; cursor: text; }
 
 /* ── The minimap an embedded board shows ───────────────────────────────────── */

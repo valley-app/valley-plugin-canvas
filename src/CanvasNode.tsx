@@ -1,6 +1,6 @@
 import type { FileBaseline } from '@valley/plugin-sdk/types'
 import { React, type CanvasOwner } from './runtime'
-import { assetUrlForRelPath, classifyFilePath, displayFileTitle } from '@valley/plugin-sdk/fileTypes'
+import { assetUrlForRelPath, classifyFilePath } from '@valley/plugin-sdk/fileTypes'
 import {
   type CanvasNode,
   type EdgeSide,
@@ -8,6 +8,7 @@ import {
   type GroupNode,
   type LinkNode,
   type TextNode,
+  fileCardTitle,
   fileSubpath,
   groupBackground,
   resolveColor,
@@ -264,7 +265,7 @@ function contentClass(node: CanvasNode): string {
 
 /** What a card shows when zoomed out: its title in large type, or a type glyph. */
 const Placeholder = ({ node }: { node: CanvasNode }): ReturnType<typeof React.createElement> => {
-  const title = node.type === 'file' ? displayFileTitle(node.file) : node.type === 'link' ? hostOf(node.url) : ''
+  const title = node.type === 'file' ? fileCardTitle(node.file) : node.type === 'link' ? hostOf(node.url) : ''
   if (title) return <div className="canvas-node-placeholder">{title}</div>
   const Icon = node.type === 'file' && classifyFilePath(node.file) === 'image' ? FileImageIcon : node.type === 'link' ? LinkCardIcon : node.type === 'file' ? FileCardIcon : TextAlignIcon
   return <div className="canvas-node-placeholder"><div className="canvas-icon-placeholder"><Icon /></div></div>
@@ -272,7 +273,8 @@ const Placeholder = ({ node }: { node: CanvasNode }): ReturnType<typeof React.cr
 
 /** Where opening a file card's note should land: its heading, when the card shows one. */
 function headingAnchor(subpath: string | undefined): { type: 'markdown-heading'; heading: string } | undefined {
-  return subpath && !subpath.startsWith('#^') ? { type: 'markdown-heading', heading: subpath.slice(1) } : undefined
+  const heading = subpath?.slice(1).split('#').pop()?.trim()
+  return heading && !heading.startsWith('^') ? { type: 'markdown-heading', heading } : undefined
 }
 
 function hostOf(url: string): string {
@@ -303,7 +305,7 @@ function renderLabel(
         onClick={(e) => { if (props.owner.isActive()) void props.owner.api.workspace.openFile(node.file, headingAnchor(subpath), { newTab: props.owner.api.ui.hasModKey(e) }) }}
       >
         <FileCardIcon />
-        <span>{displayFileTitle(node.file)}{subpath ? ` > ${subpath.replace(/^#\^?/, '')}` : ''}</span>
+        <span>{fileCardTitle(node.file)}{subpath ? ` > ${subpath.slice(1)}` : ''}</span>
       </button>
     )
   }
@@ -556,10 +558,12 @@ const MarkdownFileBody = (props: { owner: CanvasOwner; node: FileNode; editing: 
   if (markdown === null) return <div className="canvas-file-loading" />
   if (props.editing && !subpath) return <MarkdownFileEditor owner={owner} path={node.file} initial={markdown} context={context} onDone={props.onDone} />
   const MarkdownView = api.ui.MarkdownView
+  const slice = sliceSubpath(markdown, subpath)
+  if (slice === null) return <p className="canvas-file-missing-subpath" role="note">{uiText('canvas.file.subpathMissing', { subpath: subpath!.slice(1), note: fileCardTitle(node.file) })}</p>
   return (
     <div className="canvas-markdown-file">
       <div className="canvas-markdown-file-body" {...{ [WIDGET_LAYOUT]: 'fill' }}>
-        <MarkdownView className="canvas-markdown" value={sliceSubpath(markdown, subpath)} context={context} />
+        <MarkdownView className="canvas-markdown" value={slice} context={context} />
       </div>
     </div>
   )

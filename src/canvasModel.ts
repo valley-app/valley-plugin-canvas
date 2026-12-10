@@ -325,53 +325,72 @@ export function serializeCanvas(data: CanvasData): string {
 
 export const EMPTY_CANVAS = serializeCanvas({ nodes: [], edges: [] })
 
+/** A file card's title: the file name, with only a Markdown note's `.md` left off. */
+export function fileCardTitle(path: string): string {
+  const name = path.split('/').pop() ?? path
+  return /\.md$/i.test(name) && name.length > 3 ? name.slice(0, -3) : name
+}
+
 /**
- * The slice of `markdown` a file node's `subpath` points at.
+ * The slice of `markdown` a file node's `subpath` points at, or `null` when it
+ * points at nothing.
  *
- * `#Heading` runs from that ATX heading to the next heading of equal-or-higher
- * level; `#^blockid` returns the single block whose line ends `^blockid`. No
- * match returns the whole text — a subpath that stopped resolving should show
- * the note, not an empty card. Never throws.
+ * Each `#` step narrows the previous one: `#Birds#Bearded tit` is the
+ * "Bearded tit" section inside "Birds". A heading (ATX or Setext) runs to the
+ * next heading of equal-or-higher level; `^blockid` is the single block whose
+ * line ends `^blockid`, without the anchor. Front matter and fenced code are
+ * never read as headings. Never throws.
  */
-export function sliceSubpath(markdown: string, subpath: string | undefined): string {
+export function sliceSubpath(markdown: string, subpath: string | undefined): string | null {
   if (!subpath || !subpath.startsWith('#')) return markdown
-  const target = subpath.slice(1).trim()
-  if (!target) return markdown
+  const steps = subpath.slice(1).split('#').map((step) => step.trim()).filter(Boolean)
+  if (!steps.length) return markdown
   const lines = markdown.split('\n')
-
-  if (target.startsWith('^')) {
-    const id = target.slice(1)
-    if (!id) return markdown
-    const at = lines.findIndex((line) => line.trimEnd().endsWith(`^${id}`))
-    if (at === -1) return markdown
-    // A block is the contiguous run of non-blank lines around the anchor.
-    let start = at
-    while (start > 0 && lines[start - 1].trim() !== '') start -= 1
-    let end = at
-    while (end < lines.length - 1 && lines[end + 1].trim() !== '') end += 1
-    return lines
-      .slice(start, end + 1)
-      .join('\n')
-      .replace(new RegExp(`\\s*\\^${id}\\s*$`), '')
+  const headings: Array<{ line: number; level: number; text: string; end: number }> = []
+  let body = 0
+  if (lines[0]?.trim() === '---') {
+    const close = lines.findIndex((line, i) => i > 0 && /^(---|\.\.\.)\s*$/.test(line))
+    if (close > 0) body = close + 1
   }
-
-  const wanted = target.toLowerCase()
-  const headingAt = (line: string): { level: number; text: string } | null => {
-    const m = /^(#{1,6})\s+(.*)$/.exec(line)
-    return m ? { level: m[1].length, text: m[2].trim() } : null
-  }
-  const start = lines.findIndex((line) => headingAt(line)?.text.toLowerCase() === wanted)
-  if (start === -1) return markdown
-  const level = headingAt(lines[start])!.level
-  let end = lines.length
-  for (let i = start + 1; i < lines.length; i++) {
-    const h = headingAt(lines[i])
-    if (h && h.level <= level) {
-      end = i
-      break
+  let fence = ''
+  for (let i = body; i < lines.length; i++) {
+    const line = lines[i]
+    const open = /^\s{0,3}(`{3,}|~{3,})/.exec(line)
+    if (fence) { if (open && open[1][0] === fence[0] && open[1].length >= fence.length) fence = ''; continue }
+    if (open) { fence = open[1]; continue }
+    const atx = /^\s{0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(line)
+    if (atx) { headings.push({ line: i, level: atx[1].length, text: atx[2].trim(), end: i + 1 }); continue }
+    const under = lines[i + 1] !== undefined ? /^\s{0,3}(=+|-+)\s*$/.exec(lines[i + 1]) : null
+    if (under && line.trim() && (i === body || !lines[i - 1].trim()) && !/^\s{0,3}([-*+>]|\d+[.)])\s/.test(line)) {
+      headings.push({ line: i, level: under[1][0] === '=' ? 1 : 2, text: line.trim(), end: i + 2 })
+      i += 1
     }
   }
-  return lines.slice(start, end).join('\n').trimEnd()
+  let from = body
+  let to = lines.length
+  let heading: { line: number; level: number } | null = null
+  for (const step of steps) {
+    if (step.startsWith('^')) {
+      const id = step.slice(1)
+      if (!id || step !== steps[steps.length - 1]) return null
+      let at = -1
+      for (let i = from; i < to; i++) if (lines[i].trimEnd().endsWith(`^${id}`)) { at = i; break }
+      if (at === -1) return null
+      let start = at
+      while (start > from && lines[start - 1].trim() !== '') start -= 1
+      let end = at
+      while (end < to - 1 && lines[end + 1].trim() !== '') end += 1
+      return lines.slice(start, end + 1).join('\n').replace(new RegExp(`\\s*\\^${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`), '')
+    }
+    const wanted = step.toLowerCase()
+    const found = headings.find((h) => h.line >= from && h.line < to && h.text.toLowerCase() === wanted)
+    if (!found) return null
+    const next = headings.find((h) => h.line > found.line && h.level <= found.level)
+    heading = found
+    from = found.end
+    to = Math.min(to, next ? next.line : lines.length)
+  }
+  return heading ? lines.slice(heading.line, to).join('\n').trimEnd() : markdown
 }
 
 // ── Node factories ──────────────────────────────────────────────────────────

@@ -34,6 +34,7 @@ import {
   setNodeText,
   setNodesColor,
   sliceSubpath,
+  fileCardTitle,
   updateNode,
   isVideoUrl,
   linkSize,
@@ -317,12 +318,41 @@ describe('file subpath', () => {
     expect(out).toBe('Editing is the work.')
   })
 
-  it('returns the whole text when there is no subpath or no match', () => {
+  it('returns the whole text without a subpath, and null for a subpath that points at nothing (measured live)', () => {
     expect(sliceSubpath(doc, undefined)).toBe(doc)
-    expect(sliceSubpath(doc, '#Nope')).toBe(doc)
-    expect(sliceSubpath(doc, '#^missing')).toBe(doc)
     expect(sliceSubpath(doc, '#')).toBe(doc)
-    expect(sliceSubpath('', '#Simplicity')).toBe('')
+    expect(sliceSubpath(doc, '#Nope')).toBeNull()
+    expect(sliceSubpath(doc, '#^missing')).toBeNull()
+    expect(sliceSubpath('', '#Simplicity')).toBeNull()
+  })
+
+  const notes = [
+    '---', 'type: survey', 'tags:', '  ["wetland","survey"]', '---',
+    'Morning transect along the eastern reed bed.', '',
+    '# Birds', '', '## Reed warbler', '', 'Three singing males. ^reed-warbler', '',
+    '## Bearded tit', '', 'A pair feeding on seed heads.', '',
+    '# Plants', '', 'Marsh marigold. ^marigold', '',
+    'Setext heading', '--------------', '', 'An underlined heading.', '',
+    '```md', '# Not a heading', '```', '',
+    '# Water', '', 'Level gauge read 42 cm.'
+  ].join('\n')
+
+  it('narrows a nested heading path step by step, and reads Setext headings but not front matter or code (measured live)', () => {
+    expect(sliceSubpath(notes, '#Birds#Bearded tit')).toBe('## Bearded tit\n\nA pair feeding on seed heads.')
+    expect(sliceSubpath(notes, '#Plants#Reed warbler')).toBeNull()
+    expect(sliceSubpath(notes, '#Setext heading')).toBe('Setext heading\n--------------\n\nAn underlined heading.\n\n```md\n# Not a heading\n```')
+    expect(sliceSubpath(notes, '#Not a heading')).toBeNull()
+    expect(sliceSubpath(notes, '#["wetland","survey"]')).toBeNull()
+    expect(sliceSubpath(notes, '#Birds#^reed-warbler')).toBe('Three singing males.')
+    expect(sliceSubpath(notes, '#Plants#^reed-warbler')).toBeNull()
+  })
+
+  it('titles a file card with its file name, leaving off only a note\'s .md (measured live)', () => {
+    expect(fileCardTitle('a/Readme.md')).toBe('Readme')
+    expect(fileCardTitle('a/All Records.base')).toBe('All Records.base')
+    expect(fileCardTitle('sample.csv')).toBe('sample.csv')
+    expect(fileCardTitle('Board.canvas')).toBe('Board.canvas')
+    expect(fileCardTitle('x/.md')).toBe('.md')
   })
 })
 

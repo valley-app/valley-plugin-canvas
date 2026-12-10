@@ -1665,6 +1665,22 @@ describe('CanvasEditor board mechanics', () => {
     await waitFor(() => expect(view()).toEqual({ x: 400, y: 300, zoom: 1 }))
   })
 
+  it('shows how to start on an empty board until the first card exists, and never over a malformed file (measured live)', async () => {
+    sizePane()
+    const { container, unmount } = mountWith({ 'Test.canvas': serializeCanvas({ nodes: [], edges: [] }) })
+    const hint = await waitFor(() => { const el = container.querySelector('.canvas-empty-hint'); expect(el).toBeTruthy(); return el! })
+    expect(hint.textContent).toContain('Drag from below or double click')
+    expect(hint.textContent).toContain('Space + Drag to pan')
+    expect(hint.textContent).toMatch(/(⌘|Ctrl) \+ Scroll to zoom/)
+    fireEvent.doubleClick(container.querySelector('.canvas-root')!, { clientX: 400, clientY: 300 })
+    await waitFor(() => expect(container.querySelector('.canvas-node')).toBeTruthy())
+    expect(container.querySelector('.canvas-empty-hint')).toBeNull()
+    unmount()
+    const broken = mountWith({ 'Test.canvas': '{ "nodes": [' })
+    await waitFor(() => expect(broken.container.querySelector('.canvas-banner')).toBeTruthy())
+    expect(broken.container.querySelector('.canvas-empty-hint')).toBeNull()
+  })
+
   it('leaves the view where it is when a double-click creates a card that runs past the pane edge', async () => {
     sizePane()
     const { container } = mountWith({ 'Test.canvas': serializeCanvas({ nodes: [], edges: [] }) })
