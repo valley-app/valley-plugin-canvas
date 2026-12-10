@@ -1074,7 +1074,8 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
     if (!isViewActive()) return
     const nodeId = target?.closest?.('[data-node-id]')?.getAttribute('data-node-id') ?? null
     const world = worldAt({ clientX: at.x, clientY: at.y })
-    const edgeId = nodeId ? null : target?.closest?.('[data-edge-id]')?.getAttribute('data-edge-id') ?? null
+    const edgeEl = nodeId ? null : target?.closest?.('[data-edge-id],[data-label-edge-id]')
+    const edgeId = edgeEl?.getAttribute('data-edge-id') ?? edgeEl?.getAttribute('data-label-edge-id') ?? null
     const edge = edgeId ? edgeById(modelRef.current, edgeId) : undefined
     if (edge) {
       replaceSelection(new Set())

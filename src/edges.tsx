@@ -178,6 +178,7 @@ export const EdgeLayer = (props: EdgeLayerProps): ReturnType<typeof React.create
               ) : (
                 <div
                   className="canvas-path-label"
+                  data-label-edge-id={g.edge.id}
                   data-plugin-widget-occluder={LABEL_LAYER}
                   onPointerDown={(e) => props.onEdgePointerDown(e, g.edge)}
                   onDoubleClick={(e) => {

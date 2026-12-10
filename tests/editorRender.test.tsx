@@ -1484,6 +1484,19 @@ describe('CanvasEditor board mechanics', () => {
     await waitFor(() => expect(view()).toEqual(fitView({ x: 3000, y: 0, width: 200, height: 100 }, 800, 600)))
   })
 
+  it('offers the connection menu on a right press of its label', async () => {
+    sizePane()
+    const board: CanvasData = { nodes: [card('a', 0, 0, 200, 100), card('b', 600, 0, 200, 100)], edges: [{ id: 'e', fromNode: 'a', fromSide: 'right', toNode: 'b', toSide: 'left', label: 'organize' }] }
+    const { container } = mountWith({ 'Test.canvas': serializeCanvas(board) })
+    await waitFor(() => expect(container.querySelector('.canvas-path-label')).toBeTruthy())
+    const label = container.querySelector('.canvas-path-label')!
+    fireEvent.pointerDown(label, { button: 2, pointerId: 6, clientX: 400, clientY: 300 })
+    fireEvent.contextMenu(label, { clientX: 400, clientY: 300 })
+    await waitFor(() => expect(mock.menus).toHaveLength(1))
+    expect(mock.menus[0].filter((item) => 'label' in item).map((item) => item.label)).toEqual(['Follow connection', 'Edit label', 'Remove'])
+    fireEvent.pointerUp(rootOf(container), { pointerId: 6, clientX: 400, clientY: 300 })
+  })
+
   it('follows a connection to the end whose side anchor, not whose card, is farther from the click (measured live)', async () => {
     sizePane()
     const board: CanvasData = { nodes: [card('b', 600, 0, 200, 100), card('d', 600, 400, 200, 100)], edges: [{ id: 'e', fromNode: 'b', fromSide: 'bottom', toNode: 'd', toSide: 'bottom' }] }
