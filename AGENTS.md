@@ -9,3 +9,7 @@ Canvas is an infinite board for JSON Canvas `.canvas` files: text, note, media a
 - Chrome has no Settings or Help buttons. The bottom creation toolbar stays icons only; never add visible text labels when fixing its controls or dialogs.
 - Note and media pickers keep non-shrinking two-line result rows with contained paths. Click the creation controls and visually verify the rebuilt plugin in the development canvas examples before reporting a UI fix.
 - Floating colour palettes declare their own host-widget occlusion bounds, use an opaque theme surface and keep every preset and custom colour clickable above embedded card content.
+
+## Tests
+
+- Replace or remove a test only by its own block, from its `it(` to the next test at the same indent; never cut between two test titles found by search, which are not adjacent in `tests/editorRender.test.tsx` (10 Dec: a cut to a later title deleted 14 unrelated tests). Before committing, `git diff main -- tests/` may remove only lines of the tests you meant to change, and the suite's test count may drop only by the tests you replaced.
