@@ -608,7 +608,7 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
   }
 
   const gestures = useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport: viewportState, selection: selectionState, setModelBoth, apply, pushUndo, scheduleSave, addOfKind, onCreateRect, onConnectDrop, onContextMenuAt: (target, client) => openContextMenu(target, client), aspectRatioOf, menuOpen: () => openMenus.current > 0 })
-  const { marquee, preview, ghost, snapGuides, draggingIds, panning, onRootPointerDown, onRootPointerMove, onRootPointerUp, onNodePointerDown, onResizeStart, onConnectStart, onCreateStart, onEdgePointerDown, onSelectionPointerDown, cancelInteraction } = gestures
+  const { marquee, preview, ghost, snapGuides, draggingIds, panning, onRootPointerDown, onRootPointerMove, onRootPointerUp, onNodePointerDown, onResizeStart, onConnectStart, onCreateStart, onEdgePointerDown, cancelInteraction } = gestures
   interactionActive.current = gestures.isInteracting
   const Node = memoized(NodeView)
   const Edges = memoized(EdgeLayer)

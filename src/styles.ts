@@ -179,8 +179,6 @@ textarea.canvas-path-label { resize: none; outline: none; min-width: calc(4em * 
 }
 .canvas-node-label > span { overflow: hidden; text-overflow: ellipsis; }
 .canvas-node-label:hover { color: var(--text-color); }
-.canvas-node-label.mod-hover-label { opacity: 0; cursor: default; }
-.canvas-node:hover .canvas-node-label.mod-hover-label, .canvas-node.is-focused .canvas-node-label.mod-hover-label { opacity: 1; }
 .canvas-node.is-selected .canvas-node-label { color: var(--text-secondary); }
 
 /* ── Groups ────────────────────────────────────────────────────────────────── */
@@ -315,13 +313,13 @@ textarea.canvas-path-label { resize: none; outline: none; min-width: calc(4em * 
 
 /* ── Screen-space chrome: Valley toolbars ──────────────────────────────────── */
 .canvas-icon { width: var(--canvas-icon-size, 16px); height: var(--canvas-icon-size, 16px); stroke-width: var(--canvas-icon-stroke, 2px); flex: 0 0 auto; }
-.canvas-toolbar, .canvas-card-menu, .canvas-control-group, .canvas-menu, .canvas-submenu {
+.canvas-card-menu, .canvas-control-group, .canvas-menu, .canvas-submenu {
   border: 1px solid var(--menu-border, var(--border-light));
   border-radius: var(--radius);
   background-color: var(--menu-bg, var(--container-color));
   box-shadow: var(--canvas-shadow-float);
 }
-.canvas-btn, .canvas-card-menu-button, .canvas-control-item, .canvas-menu .clickable-icon {
+.canvas-card-menu-button, .canvas-control-item, .canvas-menu .clickable-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -334,7 +332,7 @@ textarea.canvas-path-label { resize: none; outline: none; min-width: calc(4em * 
   color: var(--icon-color, var(--text-color));
   cursor: pointer;
 }
-.canvas-btn:hover, .canvas-card-menu-button:hover, .canvas-control-item:hover, .canvas-menu .clickable-icon:hover,
+.canvas-card-menu-button:hover, .canvas-control-item:hover, .canvas-menu .clickable-icon:hover,
 .canvas-menu .clickable-icon.is-active { background: var(--hover-bg); color: var(--text-color); }
 .canvas-control-item.is-active { color: var(--accent-color); }
 .canvas-menu .clickable-icon.is-danger { color: var(--negative-color); }
@@ -500,11 +498,6 @@ textarea.canvas-path-label { resize: none; outline: none; min-width: calc(4em * 
 .canvas-minimap-message { padding: 16px; font-size: var(--small-font-size); text-align: center; }
 
 /* ── Help and the realm file picker (inside host modals) ───────────────────── */
-.canvas-help { display: flex; flex-direction: column; gap: 10px; font-size: var(--small-font-size); }
-.canvas-instruction { display: flex; justify-content: space-between; gap: 16px; align-items: center; }
-.canvas-instruction-desc { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
-.canvas-hotkey-combo { display: inline-flex; gap: 2px; }
-.canvas-hotkey { display: inline-block; padding: 2px 6px; border-radius: var(--radius-sm); background: var(--tooltip-key-bg, var(--hover-bg)); color: var(--tooltip-key-text, var(--text-color)); font: inherit; font-size: var(--smaller-font-size, .75rem); line-height: 1.2; }
 
 .canvas-suggest { display: flex; flex-direction: column; gap: 8px; min-height: 320px; }
 .canvas-suggest-input {

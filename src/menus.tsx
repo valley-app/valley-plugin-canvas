@@ -1,7 +1,7 @@
 import { React, api, type CanvasOwner } from './runtime'
 import { readPaletteColor } from '@valley/plugin-sdk/palette'
 import type { ResourceSearchResult } from '@valley/plugin-sdk/types'
-import { CANVAS_PRESET_PALETTE, resolveColor, validEnd, type CanvasColor, type CanvasEdge, type CanvasNode, type CanvasNodeType } from './canvasModel'
+import { CANVAS_PRESET_PALETTE, resolveColor, validEnd, type CanvasColor, type CanvasEdge, type CanvasNode } from './canvasModel'
 import { uiText } from './localization'
 import {
   ArrowRightIcon, EditIcon, FileImageIcon, FileTextIcon, GlobeIcon, GroupIcon, ImageIcon, LineHorizontalIcon, LockIcon, MaximizeIcon, MinusIcon,
@@ -228,41 +228,6 @@ export const ColorPicker = (props: {
   )
 }
 
-/** Keyboard and pointer shortcuts, listed the way the board reads them. */
-export const HelpContent = (props: { mac: boolean }): ReturnType<typeof React.createElement> => {
-  const mod = props.mac ? '⌘' : 'Ctrl'
-  const clone = props.mac ? '⌥' : 'Ctrl'
-  const noSnap = props.mac ? '⌃' : 'Alt'
-  const rows: [string, string[][]][] = [
-    [uiText('canvas.help.pan'), [['Space', uiText('canvas.help.drag')], [uiText('canvas.help.scroll')]]],
-    [uiText('canvas.help.panHorizontal'), [['⇧', uiText('canvas.help.scroll')]]],
-    [uiText('canvas.help.zoom'), [[mod, uiText('canvas.help.scroll')], ['Space', uiText('canvas.help.scroll')]]],
-    [uiText('canvas.control.zoomToFit'), [['⇧', '1']]],
-    [uiText('canvas.menu.zoomToSelection'), [['⇧', '2']]],
-    [uiText('canvas.help.selectAll'), [[mod, 'A']]],
-    [uiText('canvas.help.toggleSelection'), [['⇧', uiText('canvas.help.click')], ['⇧', uiText('canvas.help.dragSelect')]]],
-    [uiText('canvas.help.createWithSize'), [[mod, uiText('canvas.help.dragSelect')]]],
-    [uiText('canvas.help.clone'), [[clone, uiText('canvas.help.drag')]]],
-    [uiText('canvas.help.constrain'), [['⇧', uiText('canvas.help.drag')]]],
-    [uiText('canvas.help.noSnap'), [[noSnap]]],
-    [uiText('canvas.help.remove'), [['⌫'], ['Delete']]],
-    [uiText('auto.39fc72124884'), [[mod, 'Z']]],
-    [uiText('canvas.control.redo'), [[mod, '⇧', 'Z']]]
-  ]
-  return (
-    <div className="canvas-help">
-      {rows.map(([label, combos]) => (
-        <div className="canvas-instruction" key={label}>
-          <div className="canvas-instruction-label">{label}</div>
-          <div className="canvas-instruction-desc">
-            {combos.map((combo, index) => <span key={index} className="canvas-hotkey-combo">{combo.map((key) => <kbd key={key} className="canvas-hotkey">{key}</kbd>)}</span>)}
-          </div>
-        </div>
-      ))}
-    </div>
-  )
-}
-
 /** Suggest a realm file by name: notes/canvases/bases for `note`, attachments for `media`. */
 export const FileSuggest = (props: {
   owner: CanvasOwner
@@ -336,7 +301,3 @@ export const FileSuggest = (props: {
 }
 
 const MEDIA_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif', 'heic', 'mp4', 'webm', 'mov', 'mkv', 'ogv', 'mp3', 'wav', 'm4a', 'ogg', 'flac', 'aac', 'pdf', 'glb', 'gltf', 'stl', 'obj', 'epub']
-
-export function isCardKind(kind: CreateKind | CanvasNodeType): kind is CanvasNodeType {
-  return kind === 'text' || kind === 'file' || kind === 'link' || kind === 'group'
-}

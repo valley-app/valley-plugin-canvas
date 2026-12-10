@@ -210,14 +210,6 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
       : { type: 'marquee', startScreen: screen, toggle: e.shiftKey, start: new Set(selectionRef.current) })
   }
 
-  /** Press on the box around a multi-card selection: drag the whole selection. */
-  const onSelectionPointerDown = (e: React.PointerEvent): void => {
-    const first = [...selectionRef.current].map((id) => nodeById(modelRef.current, id)).find(Boolean)
-    if (!first) return
-    if (e.shiftKey) { onRootPointerDown(e); return }
-    onNodePointerDown(e, first)
-  }
-
   /** Shift adds a connection to (or takes it out of) a mixed selection; a plain press selects only it. */
   const selectEdge = (edge: CanvasEdge, toggle: boolean): void => {
     if (!toggle) { replaceSelection(new Set()); setSelectedEdge(edge.id); return }
@@ -690,5 +682,5 @@ export function useCanvasGestures({ rootRef, modelRef, readOnlyRef, viewport, se
   // A card press that has neither moved nor duplicated has changed nothing; its release can land outside the Canvas
   // (a sidebar opening under the pointer), and a buttonless move already ends it.
   const isInteracting = (): boolean => { const it = interactionRef.current; return it !== null && !(it.type === 'drag' && !it.engaged && !it.cloned) }
-  return { interacting, isInteracting, marquee, preview, setPreview, ghost, snapGuides, draggingIds, panning, onRootPointerDown, onRootPointerMove, onRootPointerUp, onNodePointerDown, onResizeStart, onConnectStart, onReconnect, onCreateStart, onEdgePointerDown, onSelectionPointerDown, cancelInteraction, deferContextMenu }
+  return { interacting, isInteracting, marquee, preview, setPreview, ghost, snapGuides, draggingIds, panning, onRootPointerDown, onRootPointerMove, onRootPointerUp, onNodePointerDown, onResizeStart, onConnectStart, onReconnect, onCreateStart, onEdgePointerDown, cancelInteraction, deferContextMenu }
 }
