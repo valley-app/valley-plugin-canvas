@@ -101,10 +101,6 @@ const HISTORY_COALESCE_MS = 250
 const VIEW_CACHE = 'canvas.view'
 /** At most this many cards mount per frame while the board scrolls new ones into view. */
 const MOUNTS_PER_FRAME = 10
-/** At most this many cards that left the view unmount per frame: dropping hundreds at once when a zoom narrows the view stalled one frame (G-22). */
-const UNMOUNTS_PER_FRAME = 40
-/** A mounted card stays mounted while it is within this fraction of the view's size outside the view, so panning back and forth does not remount it. */
-const KEEP_MARGIN = 0.5
 /**
  * The board layer is promoted to its own compositor layer (`will-change:
  * transform`) only while the view moves, and dropped this long after the last
@@ -1125,10 +1121,9 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
   }, [selectedNodes, viewport])
 
   // ── Virtualization ──────────────────────────────────────────────────────────
-  // Only cards on screen or near it are in the DOM (plus the selected, edited
-  // and dragged ones); at most MOUNTS_PER_FRAME new ones mount and
-  // UNMOUNTS_PER_FRAME far ones unmount per frame, so a fast pan or zoom never
-  // stalls. Connections off screen are not drawn. While the pane has no
+  // Only cards on screen are in the DOM (plus the selected, edited and dragged
+  // ones), and at most MOUNTS_PER_FRAME new ones mount per frame so a fast pan
+  // never stalls. Connections off screen are not drawn. While the pane has no
   // size yet, everything renders.
   const visibleWorld = React.useMemo((): Rect | null => {
     const size = viewportSize()
@@ -1140,26 +1135,11 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
     : null, [visibleWorld, model.nodes, selection, editingId, draggingIds])
   const [mountedIds, setMountedIds] = React.useState<ReadonlySet<string>>(new Set())
   const [mountFrame, setMountFrame] = React.useState(0)
-  const mountBudget = React.useRef({ frame: -1, unmountFrame: -1 })
+  const mountBudget = React.useRef({ frame: -1 })
   React.useLayoutEffect(() => {
-    if (!wantedIds || !visibleWorld) return
+    if (!wantedIds) return
     const wanted = new Set(wantedIds)
     const next = new Set([...mountedIds].filter((id) => wanted.has(id)))
-    // Cards that left the view stay while they are near it, and the rest go a
-    // few dozen per frame; a card deleted from the board just stops rendering.
-    const mx = visibleWorld.width * KEEP_MARGIN, my = visibleWorld.height * KEEP_MARGIN
-    const band = { x: visibleWorld.x - mx, y: visibleWorld.y - my, width: visibleWorld.width + 2 * mx, height: visibleWorld.height + 2 * my }
-    const leaving: string[] = []
-    for (const id of mountedIds) {
-      if (wanted.has(id)) continue
-      const node = nodesById.get(id)
-      if (!node) continue
-      if (rectsIntersect(band, node)) next.add(id)
-      else leaving.push(id)
-    }
-    const unmountBudget = mountBudget.current.unmountFrame === mountFrame ? 0 : UNMOUNTS_PER_FRAME
-    for (const id of leaving.slice(unmountBudget)) next.add(id)
-    if (leaving.length && unmountBudget) mountBudget.current.unmountFrame = mountFrame
     // Opening a board mounts every card in view at once; later pans and zooms are budgeted.
     const budget = mountedIds.size === 0 ? Infinity : mountBudget.current.frame === mountFrame ? 0 : MOUNTS_PER_FRAME
     let added = 0
@@ -1171,7 +1151,6 @@ const CanvasEditor = ({ relPath, owner, mountedView }: { relPath: string; owner:
       else pending = true
     }
     if (added) mountBudget.current.frame = mountFrame
-    if (leaving.length > unmountBudget) pending = true
     if (next.size !== mountedIds.size || [...next].some((id) => !mountedIds.has(id))) setMountedIds(next)
     if (!pending) return
     const win = rootRef.current?.ownerDocument.defaultView

@@ -33,9 +33,6 @@ const wired: CanvasData = {
   ]
 }
 
-/** The editor reads the pane's box at most once per frame: geometry stubbed after mount takes effect from the next frame. */
-const nextFrame = (): Promise<void> => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
-
 describe('CanvasEditor', () => {
   let mock: MockValleyApi
 
@@ -277,7 +274,6 @@ describe('CanvasEditor', () => {
     Object.defineProperty(root, 'clientWidth', { configurable: true, value: 800 })
     Object.defineProperty(root, 'clientHeight', { configurable: true, value: 400 })
     vi.spyOn(root, 'getBoundingClientRect').mockReturnValue({ x: 0, y: 0, left: 0, top: 0, right: 400, bottom: 200, width: 400, height: 200, toJSON: () => ({}) })
-    await nextFrame()
     const before = canvasSession('Test.canvas')!.get().viewport
     fireEvent.keyDown(root, { code: 'Space', key: ' ' })
     fireEvent.pointerDown(root, { button: 0, pointerId: 7, clientX: 10, clientY: 10 })
@@ -300,7 +296,6 @@ describe('CanvasEditor', () => {
     for (const offset of [10, 100]) {
       left = offset
       rerender(<CanvasEditor relPath="Test.canvas" tab={TAB} />)
-      await nextFrame()
       const before = canvasSession('Test.canvas')!.get().viewport
       fireEvent.wheel(root, { clientX: left + 50, clientY: 45, ctrlKey: true, deltaY: -30 })
       const after = canvasSession('Test.canvas')!.get().viewport
@@ -321,7 +316,6 @@ describe('CanvasEditor', () => {
     Object.defineProperty(root, 'clientWidth', { configurable: true, value: 800 })
     Object.defineProperty(root, 'clientHeight', { configurable: true, value: 400 })
     vi.spyOn(root, 'getBoundingClientRect').mockReturnValue({ x: 0, y: 0, left: 0, top: 0, right: 800, bottom: 400, width: 800, height: 400, toJSON: () => ({}) })
-    await nextFrame()
     const before = canvasSession('Test.canvas')!.get().viewport
     fireEvent.wheel(root, { clientX: 30, clientY: 20, ctrlKey: true, deltaY: 30 })
     const after = canvasSession('Test.canvas')!.get().viewport
@@ -1278,35 +1272,6 @@ describe('CanvasEditor board mechanics', () => {
     expect(mounted('n')).toBe(0)
     expect(container.querySelector('[data-edge-id="far"]')).toBeTruthy()
     expect(container.querySelector('[data-edge-id="near"]')).toBeNull()
-  })
-
-  it('unmounts cards that leave the view a few dozen per frame and keeps the ones near it', async () => {
-    sizePane()
-    const frames: FrameRequestCallback[] = []
-    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => { frames.push(callback); return frames.length })
-    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
-    const flush = async (): Promise<void> => { while (frames.length) await act(async () => { frames.shift()!(0) }) }
-    const board: CanvasData = { nodes: Array.from({ length: 400 }, (_, i) => card(`g${Math.floor(i / 20)}_${i % 20}`, (i % 20) * 120 + 10, Math.floor(i / 20) * 120 + 10)), edges: [] }
-    const { container } = mountWith({ 'Test.canvas': serializeCanvas(board) })
-    const count = (): number => container.querySelectorAll('.canvas-node').length
-    const has = (id: string): boolean => !!container.querySelector(`[data-node-id="${id}"]`)
-    await waitFor(() => expect(count()).toBeGreaterThan(0))
-    await flush()
-    const restore = (x: number, y: number, zoom: number): void => act(() => { canvasSession('Test.canvas')!.restore({ viewport: { x, y, zoom } }) })
-    // Zoomed out, the whole board is in view and mounts over a few frames.
-    restore(0, 0, 0.25)
-    await flush()
-    expect(count()).toBe(400)
-    // Zooming in to the top-left corner leaves 320 cards far outside the view: 40 go per frame.
-    restore(0, 0, 1)
-    expect(count()).toBe(360)
-    const seen: number[] = []
-    while (frames.length) { await act(async () => { frames.shift()!(0) }); seen.push(count()) }
-    expect(seen.every((n, i) => (i ? seen[i - 1] : 360) - n <= 40)).toBe(true)
-    // In view (x < 800, y < 600) and within half a view around it (x < 1200, y < 900) stay; farther ones are gone.
-    expect(count()).toBe(80)
-    expect(has('g0_0') && has('g4_6') && has('g7_9') && has('g0_9')).toBe(true)
-    expect(has('g0_10') || has('g8_0') || has('g19_19')).toBe(false)
   })
 
   it('brings dragged cards to the front, and frames a multi-selection with its exact bounds', async () => {
