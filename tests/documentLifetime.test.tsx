@@ -150,6 +150,71 @@ describe('mounted Canvas draft admission', () => {
   })
 })
 
+describe('Canvas saves that outlive their view', () => {
+  // Dev app, 10 Dec: boards opened one after another. A board's media settled and its save went to the host; the tab moved on
+  // before the host finished, so the host answered "The plugin draft owner changed before save completion." The board kept
+  // that as a save failure, and every later visit showed "Could not save the canvas" over a file the save had either written
+  // or never touched. A visit too short for the save to start left the settled board unsaved, and the next visit never saved it.
+  const view = (mountId: string): MountedPluginView => ({ mountId, generation: 1, area: 'main', paneId: mountId, tabId: mountId, filePath: 'Test.canvas', pluginId: 'canvas' })
+  const ownerChanged = (applied: boolean) => Object.assign(new Error('The plugin draft owner changed before save completion.'), { outcome: applied ? 'unknown' : 'not-applied', outcomeUnknown: applied, retryable: false })
+  function host(mock: ReturnType<typeof setup>['mock']) {
+    const write = mock.api.realm.writeFileGuarded
+    const control = { close: (): void => {}, fail: undefined as undefined | boolean }
+    const save = vi.fn(async (target: MountedPluginView, content: string, expected: Parameters<typeof write>[2]) => {
+      const written = control.fail
+      if (written === undefined) return write(target.filePath, content, expected)
+      control.fail = undefined
+      if (written) await write(target.filePath, content, expected)
+      control.close()
+      throw ownerChanged(written)
+    })
+    Object.assign(mock.api.realm, { editors: { register: () => () => {}, save } })
+    vi.mocked(write).mockClear()
+    return { control, save, write }
+  }
+  const onDisk = async (mock: ReturnType<typeof setup>['mock']) => parseCanvas(await mock.api.realm.readFile('Test.canvas')).nodes[0].text
+  it.each([true, false])('settles a save whose view closed while the host held it (written=%s), saving it through the next view', async written => {
+    const { mock, owner } = setup()
+    const { document, detach } = await ready(owner)
+    const { control, save } = host(mock)
+    control.fail = written
+    const first = view('closing')
+    control.close = document.attachEditor(first, () => ({ revision: 0, dirty: false, active: true }), () => {})
+    document.setData(scene('Settled'), first); document.schedule(document.get().data, first)
+    await document.flush().catch(() => {})
+    await vi.waitFor(() => expect((document as unknown as { writes: number }).writes).toBe(0))
+    expect(document.get().error).toBe('')
+    expect(await onDisk(mock)).toBe(written ? 'Settled' : 'Original')
+    expect(save).toHaveBeenCalledOnce()
+    const next = view('next')
+    const off = document.attachEditor(next, () => ({ revision: 0, dirty: false, active: true }), () => {})
+    await vi.waitFor(async () => expect(await document.persistence()).toMatchObject({ dirty: false, uncertain: false, error: '' }))
+    expect(await onDisk(mock)).toBe('Settled')
+    expect(save).toHaveBeenCalledTimes(written ? 1 : 2)
+    off(); detach()
+  })
+  it('saves a draft whose view closed before its save started through the next view of the board', async () => {
+    const { mock, owner } = setup()
+    const { document, detach } = await ready(owner)
+    const { save, write } = host(mock)
+    const brief = view('brief')
+    const off = document.attachEditor(brief, () => ({ revision: 0, dirty: false, active: true }), () => {})
+    document.setData(scene('Settled briefly'), brief); document.schedule(document.get().data, brief)
+    off(); detach()
+    await new Promise(resolve => setTimeout(resolve, 500))
+    // The host holds the file for the closed view's draft: the board does not write past it.
+    expect(write).not.toHaveBeenCalled()
+    expect(document.get().error).toBe('')
+    const again = await ready(owner)
+    expect(again.document).toBe(document)
+    const offAgain = document.attachEditor(view('again'), () => ({ revision: 0, dirty: false, active: true }), () => {})
+    await vi.waitFor(async () => expect(await onDisk(mock)).toBe('Settled briefly'))
+    expect(save).toHaveBeenCalledOnce()
+    expect(document.get().error).toBe('')
+    offAgain(); again.detach()
+  })
+})
+
 describe('durable Canvas recovery', () => {
   it('saves and starts a fresh history after Reload from disk replaced a draft whose save was refused', async () => {
     // Dev app, 10 Dec: a board whose save was refused was closed and opened again. The reopened board did not report the

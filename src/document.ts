@@ -190,6 +190,8 @@ export class CanvasDocument {
         }
       }
     })
+    // The board may hold a draft its closed view could not save.
+    queueMicrotask(() => this.resume())
     return () => {
       if (this.editors.get(view.mountId) === editor) this.editors.delete(view.mountId)
       // A closed view no longer claims the unsaved draft: the views still open, or the one reopened on it, report it as theirs.
@@ -325,7 +327,7 @@ export class CanvasDocument {
       }
     }).catch(() => {})
     this.loading = task
-    void task.then(() => { if (this.loading === task) { this.loading = undefined; this.release() } })
+    void task.then(() => { if (this.loading === task) { this.loading = undefined; this.resume(); this.release() } })
     return task
   }
   setData(data: CanvasData, view?: MountedPluginView): void {
@@ -379,6 +381,7 @@ export class CanvasDocument {
       } else result = await this.owner.api.realm.writeFileGuarded(this.path, text, this.baseline)
     }
     catch (reason) {
+      if (view && editor && this.editors.get(view.mountId) !== editor && await this.settleClosedSave(text)) return
       this.uncertain = Boolean((reason as { outcome?: string; outcomeUnknown?: boolean } | null)?.outcome === 'unknown' || (reason as { outcomeUnknown?: boolean } | null)?.outcomeUnknown)
       this.dirty = true
       this.publish({ error: `${uiText('canvas.error.save')} ${String(reason)}` }); this.retain()
@@ -402,6 +405,37 @@ export class CanvasDocument {
     this.dirty = serializeCanvas(this.snapshot.data) !== text
     this.publish({ error: '' }); this.retain()
     await this.checkpoint(true)
+  }
+  /**
+   * The save's own view closed while the host held it, so the host could not say whether it landed; the file can.
+   * Written: the save stands. Untouched: the draft stays and is saved again, through whichever view holds it then.
+   */
+  private async settleClosedSave(text: string): Promise<boolean> {
+    const before = this.baseline
+    const file = await this.owner.api.realm.readFileBaseline(this.path).catch(() => undefined)
+    if (file === undefined || !this.owner.isActive()) return false
+    if (file?.content === text) {
+      this.baseline = file.baseline; this.written = text
+      this.uncertain = false; this.pendingContent = undefined
+      this.dirty = serializeCanvas(this.snapshot.data) !== text
+      this.retain()
+      await this.checkpoint(true)
+      return true
+    }
+    const untouched = before ? file?.baseline?.hash === before.hash && file.baseline.size === before.size && file.baseline.mtimeMs === before.mtimeMs : !file
+    if (!untouched) return false
+    this.dirty = true; this.pendingContent = undefined; this.retain()
+    setTimeout(() => this.resume())
+    throw Object.assign(new Error('The Canvas view closed before its save; the draft is saved again.'), { code: 'VIEW_CLOSED', outcome: 'not-applied' })
+  }
+  /**
+   * Saves a draft that no save is on its way for, through an open view of the board: the host holds the file for the draft
+   * of a view that closed before its save, and only a view of the board may write it then.
+   */
+  private resume(): void {
+    if (!this.dirty || this.snapshot.error || this.uncertain || this.writes || this.loading || !this.snapshot.ready || !this.owner.isActive()) return
+    const editor = [...this.editors.values()].find(entry => entry.active())
+    if (editor) this.schedule(this.snapshot.data, editor.view)
   }
   flush(data = this.snapshot.data, retry = true, view = this.pendingView): Promise<void> {
     if (!this.snapshot.ready || this.snapshot.invalid) return Promise.reject(new Error(this.snapshot.error || uiText('canvas.error.readOnly')))
