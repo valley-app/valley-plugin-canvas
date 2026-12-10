@@ -36,14 +36,13 @@ import {
 } from './geometry'
 import type { ConnectPreview } from './edges'
 import type { CreateKind } from './menus'
-import type { useCanvasViewport } from './viewport'
+import { isMac, type useCanvasViewport } from './viewport'
 import type { useCanvasSelection } from './selection'
 import { uiText } from './localization'
 
 const MIN_NODE = 50
 /** Screen pixels a press must travel before it drags. */
 const MOVE_THRESHOLD = 5
-const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform)
 /** Dragging with this key held clones the cards (⌥ on macOS, Ctrl elsewhere). */
 const cloneKey = (e: { altKey: boolean; ctrlKey: boolean }): boolean => isMac ? e.altKey : e.ctrlKey
 /** Holding this key suspends snapping (⌃ on macOS, Alt elsewhere). */

@@ -2,7 +2,7 @@ import type { RefObject } from 'react'
 import { React } from './runtime'
 import { MAX_ZOOM, MIN_ZOOM, clamp, isMouseWheel, panBy, screenToWorld, stepViewport, zoomAt, zoomBy, type Point, type Viewport } from './geometry'
 
-const isMac = typeof navigator !== 'undefined' && navigator.platform.toUpperCase().includes('MAC')
+export const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform)
 
 /**
  * A wheel delta in pixels. A mouse that reports lines or pages would otherwise

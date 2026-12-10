@@ -4,7 +4,7 @@ import { applyCanvasSelectionAction } from './operations'
 import type { MountedPluginView } from '@valley/plugin-sdk'
 import { React, captureCanvasOwner, memoized, useStableCallback, type CanvasOwner } from './runtime'
 import { classifyFilePath } from '@valley/plugin-sdk/fileTypes'
-import { useCanvasViewport } from './viewport'
+import { isMac, useCanvasViewport } from './viewport'
 import { useCanvasSelection } from './selection'
 import { GHOST_SIZE, useCanvasGestures } from './gestures'
 import { CardMenu, Controls, FileSuggest, OCCLUDER, SelectionMenu, lineDirection, type CreateKind } from './menus'
@@ -124,7 +124,6 @@ const isSavedView = (value: unknown): value is SavedView => {
 }
 const MIN_CARD = 50
 const basename = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
-const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform)
 type MenuItems = Parameters<CanvasOwner['api']['ui']['openMenu']>[0]
 
 interface ViewProps {
