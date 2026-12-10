@@ -184,7 +184,12 @@ export class CanvasDocument {
         }
       }
     })
-    return () => { if (this.editors.get(view.mountId) === editor) this.editors.delete(view.mountId); off() }
+    return () => {
+      if (this.editors.get(view.mountId) === editor) this.editors.delete(view.mountId)
+      // A closed view no longer claims the unsaved draft: the views still open, or the one reopened on it, report it as theirs.
+      if (same(this.pendingView)) this.pendingView = undefined
+      off()
+    }
   }
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
   private publish(patch: Partial<CanvasDocumentSnapshot>): void {
@@ -461,6 +466,9 @@ export class CanvasDocument {
       this.journalReceipt = null
       this.baseline = file.baseline; this.written = file.content; this.dirty = false; this.revision++
       this.uncertain = false
+      // The discarded draft's steps would undo into content that is gone: the reloaded file starts a fresh history.
+      this.historyEntries = []; this.historyCursor = 0; this.historySequence++
+      this.pendingContent = undefined
       this.publish({ data: parsed.data, ready: true, error: '', invalid: !parsed.valid }); this.retain()
       return true
     } catch (reason) { if (current()) this.publish({ error: String(reason) }); return false }

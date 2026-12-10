@@ -151,6 +151,43 @@ describe('mounted Canvas draft admission', () => {
 })
 
 describe('durable Canvas recovery', () => {
+  it('saves and starts a fresh history after Reload from disk replaced a draft whose save was refused', async () => {
+    // Dev app, 10 Dec: a board whose save was refused was closed and opened again. The reopened board did not report the
+    // preserved draft as its own, so the host could not hand the closed view's hold on the file to it; after Reload from
+    // disk the next save was still refused and undo still offered the discarded draft's steps.
+    const { mock, owner } = setup()
+    const { document, detach } = await ready(owner)
+    const providers = new Map<string, PluginEditorProvider>()
+    const write = mock.api.realm.writeFileGuarded
+    const save = vi.fn(async (target: MountedPluginView, content: string, expected: Parameters<typeof write>[2], revision: string) => {
+      const current = await providers.get(target.mountId)!.getSnapshot()
+      if (current.revision !== revision || !['ready', 'saving'].includes(current.readiness)) throw new Error('The plugin draft revision changed before saving.')
+      return write(target.filePath, content, expected)
+    })
+    Object.assign(mock.api.realm, { editors: { register: (view: MountedPluginView, value: PluginEditorProvider) => { providers.set(view.mountId, value); return () => {} }, save } })
+    const mount = (mountId: string): MountedPluginView => ({ mountId, generation: 1, area: 'main', paneId: mountId, tabId: mountId, filePath: 'Test.canvas', pluginId: 'canvas' })
+    const closed = mount('closed'), closedRaw = { revision: 0, dirty: false, active: true }
+    const offClosed = document.attachEditor(closed, () => closedRaw, () => {})
+    document.recordHistory(original, scene('Local'))
+    document.setData(scene('Local'), closed); document.schedule(document.get().data, closed)
+    vi.mocked(write).mockImplementationOnce(async () => ({ ok: false, reason: 'conflict' }) as Awaited<ReturnType<typeof write>>)
+    await expect(document.flush()).rejects.toThrow()
+    expect(document.get().error).not.toBe('')
+    expect(document.history().undo).toBe(1)
+    closedRaw.active = false; offClosed()
+    const reopened = mount('reopened'), raw = { revision: 0, dirty: false, active: true }
+    const off = document.attachEditor(reopened, () => raw, () => {})
+    expect(await providers.get('reopened')!.getSnapshot()).toMatchObject({ dirty: true })
+    expect(await document.reload(async () => 'reload', () => true)).toBe(true)
+    expect(document.get()).toMatchObject({ error: '', data: original })
+    expect(document.history()).toMatchObject({ undo: 0, redo: 0 })
+    expect(await providers.get('reopened')!.getSnapshot()).toMatchObject({ dirty: false, readiness: 'ready' })
+    document.setData(scene('After reload'), reopened); document.schedule(document.get().data, reopened)
+    await document.flush()
+    expect(parseCanvas(await mock.api.realm.readFile('Test.canvas')).nodes[0]).toMatchObject({ text: 'After reload' })
+    expect(document.get().error).toBe('')
+    off(); detach()
+  })
   it('holds fresh API hydration until the predecessor journal physically settles', async () => {
     const fileDrafts = new Map<string, PluginFileDraftSnapshot>()
     const options = { manifest: { id: 'canvas' }, files: { 'Test.canvas': serializeCanvas(original) }, fileDrafts }

@@ -150,3 +150,6 @@ from an open Canvas view; 2.1.9 registers each mounted view and saves through it
 A save reads the view's draft revision when it starts and reads it again when only the
 view's own state (a press, a closing label editor) moved while the host checked it, so
 working on the board during a save no longer stops autosave with an error banner.
+A board closed with an unsaved draft and opened again reports that draft as its own,
+so the host hands the closed view's hold on the file to it and its saves go through.
+Reload from disk discards the draft, clears the error and starts a fresh undo history.
