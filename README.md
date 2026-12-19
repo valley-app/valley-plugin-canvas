@@ -1,10 +1,120 @@
-# Canvas
+<p align="center">
+  <img src="gallery/icon.svg" width="80" height="80" alt="">
+</p>
+
+<h1 align="center">Canvas</h1>
+
+<p align="center">
+  Think on an infinite board: lay out text, notes, pictures, web pages and live views from bases as cards, then group and connect them in a JSON Canvas file.
+</p>
+
+<p align="center">
+  <a href="https://github.com/valley-app"><img src="https://img.shields.io/badge/Valley-core%20plugin-4163e4" alt="Valley core plugin"></a>
+  <a href="manifest.json"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fvalley-app%2Fvalley-plugin-canvas%2Fmain%2Fmanifest.json&query=%24.version&label=version&color=4163e4" alt="Version"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/valley-app/valley-plugin-canvas?color=4163e4" alt="License"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/valley-app"><img src="https://github.com/valley-app.png?size=56" width="28" height="28" alt="" align="center"></a>&nbsp;
+  A plugin for <a href="https://github.com/valley-app">Valley</a> by <a href="https://github.com/valley-app">valley</a>
+</p>
+
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="gallery/dark/board.png">
+  <img src="gallery/light/board.png" alt="A user journey board with coloured groups, step cards, screen sketches, a note section and labelled connections">
+</picture>
+
+## Cards for everything
+
+Add a card from the toolbar at the bottom, double-click the board, or drag a connection into empty space. Text cards take Markdown with headings, lists and checklists, note cards show a note or one of its sections, and media cards show images, video, audio and PDFs in Valley's own viewers. Label a connection to say how two cards relate.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="gallery/dark/moodboard.png">
+  <img src="gallery/light/moodboard.png" alt="A moodboard of pictures, colour swatches and type notes, with a group that has its own background">
+</picture>
+
+Groups gather cards under a coloured label and can carry a background picture, set with **Set background** as **Cover**, **Keep aspect ratio** or **Repeat**. Cards, groups and connections take one of six preset colours or a **Custom color**.
+
+## Plans that stay current
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="gallery/dark/planning.png">
+  <img src="gallery/light/planning.png" alt="A release plan with a note section, a checklist and two live views from bases on the board">
+</picture>
+
+A `.base` file on the board shows one of its views, picked with **Choose view**, and follows the notes as they change. A note card can show a single section, such as a list of milestones, so the board holds only what the plan needs.
+
+## Tidy layouts
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="gallery/dark/layout.png">
+  <img src="gallery/light/layout.png" alt="Every card selected, with the Align menu for aligning, arranging, distributing and matching sizes">
+</picture>
+
+Select cards with a click, Shift-click or a marquee, then align, arrange, distribute or match their sizes from **Align** in the selection menu. While you move cards they snap to the grid and to the edges and centres of nearby cards, with guides for the matched points. Shift+1 fits the board to the pane, Shift+2 zooms to the selection, and every change can be undone.
+
+## Your boards
+
+- **Open format.** Every board is a JSON Canvas `.canvas` file in your realm, tab-indented with one card or connection per line, so other JSON Canvas editors read it too.
+- **New boards.** **New canvas** on the new tab page creates a board in the current folder; in the file tree's context menu it creates one in the folder you right-clicked.
+- **In your notes.** A `.canvas` file embedded in a note shows the board's minimap; a click opens the board.
+- **Read-only.** Right-click the board and choose **Read-only** to guard it against accidental edits; **Leave read-only** in the controls turns editing back on.
+- **Local by design.** Boards, notes and media stay in your realm. Web page cards load their page from its site.
+
+## Settings
+
+Settings → Canvas:
+
+| Setting | What it does | Default |
+| --- | --- | --- |
+| **Snap to grid** | Snaps cards to the grid while you move and resize them. | On |
+| **Snap to objects** | Snaps moving cards to the edges and centres of nearby cards and shows alignment guides. | On |
+
+Hold Ctrl (macOS) or Alt (elsewhere) while dragging to move a card without snapping.
+
+## Commands
+
+| Command | Shortcut | What it does |
+| --- | --- | --- |
+| **Canvas: Create new canvas** | — | Creates a new board in the current folder and opens it. |
+
+## JSON Canvas files
+
+```json
+{
+	"nodes":[
+		{"id":"1a2b3c4d5e600021","type":"text","x":40,"y":50,"width":420,"height":130,"text":"## Launch on Friday","color":"3"},
+		{"id":"1a2b3c4d5e600024","type":"file","x":600,"y":50,"width":1000,"height":310,"file":"Studio/Tasks.base","subpath":"#Release 2.0"}
+	],
+	"edges":[
+		{"id":"1a2b3c4d5e600026","fromNode":"1a2b3c4d5e600021","fromSide":"right","toNode":"1a2b3c4d5e600024","toSide":"left","label":"tasks"}
+	]
+}
+```
+
+A board is a `.canvas` file with `nodes` (cards and groups) and `edges` (connections); colours `"1"` to `"6"` are the six presets, and a `subpath` picks a note section or a base view.
+
+## Troubleshooting
+
+- **"Could not save the canvas. Your draft is preserved."** Choose **Retry save**. If the file changed on disk meanwhile, **Reload from disk** discards the draft and loads the file as it is now.
+- **"This file is not a valid canvas."** The board opens read-only and the file is left untouched; correct its JSON in a text editor and open it again.
+- **A card reads "could not be found".** Its file was moved or deleted. The card offers **Swap file…** to point it at another file, and **Create new note** when the missing file was a note.
+
+---
+
+## About this repository
 
 Infinite canvas for JSON Canvas `.canvas` files: text, note, media and web page cards, groups and connections on a pan/zoom board. Board mechanics follow the common JSON Canvas conventions; everything you see uses Valley's design, and file cards are shown by Valley's own viewers.
 
-This repository owns the plugin’s interface, behavior, dependencies, schemas, tests, translations, and compiled releases. It uses Valley manifest API 5 and the injected SDK 6.
+This repository owns the plugin’s interface, behavior, dependencies, schemas, tests, translations, and compiled releases. It uses Valley manifest API 5 and the injected SDK 8.3.
 
 Valley ships this core plugin as a verified release artifact in its application resources and copies that exact package into the realm's `.valley/plugins/packages/core/canvas/` when the realm opens, replacing the copy whenever the bundled release differs; never edit that copy by hand. Core and external installations run with the same sandbox, permissions, and SDK/IPC contract. Ordinary realm documents and saved plugin data (`.valley/plugins/data/canvas/`) keep their existing locations.
+
+## Installation
+
+Canvas is a core plugin: it ships with Valley and is on in every realm. You can turn it off under Settings → **Plugins**, but not remove it.
 
 ## Using the board
 
@@ -160,3 +270,7 @@ On the selected card the border strips cut through its text, so a press on the i
 a side dot starts a connection and a press just inside an edge resizes, as on the outer half.
 A media card within a pixel of its file's shape counts as settled, so reopening a board no
 longer narrows a 470 × 264 video card to 469 and rewrites the file.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

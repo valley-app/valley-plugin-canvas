@@ -1,0 +1,27 @@
+{
+  "realm": "preview",
+  "viewport": { "width": 1600, "height": 1000, "deviceScaleFactor": 1 },
+  "themes": ["dark", "light"],
+  "shots": [
+    {
+      "name": "board",
+      "alt": "A user journey board with coloured groups, step cards, screen sketches, a note section and labelled connections",
+      "steps": ["key:Escape", "close:", "cmd:file:open|{\"path\":\"Boards/Harbor app journey.canvas\"}", "wait:4000", "peval:canvas|document.querySelector('.canvas-root').focus(),true|file", "key:Escape", "key:1|shift", "wait:1500"]
+    },
+    {
+      "name": "moodboard",
+      "alt": "A moodboard of pictures, colour swatches and type notes, with a group that has its own background",
+      "steps": ["key:Escape", "close:", "cmd:file:open|{\"path\":\"Boards/Linden bakery moodboard.canvas\"}", "wait:4000", "peval:canvas|document.querySelector('.canvas-root').focus(),true|file", "key:Escape", "key:1|shift", "wait:1500"]
+    },
+    {
+      "name": "planning",
+      "alt": "A release plan with a note section, a checklist and two live views from bases on the board",
+      "steps": ["key:Escape", "close:", "cmd:file:open|{\"path\":\"Boards/Release 2.0 plan.canvas\"}", "wait:5000", "peval:canvas|document.querySelector('.canvas-root').focus(),true|file", "key:Escape", "key:1|shift", "wait:1800"]
+    },
+    {
+      "name": "layout",
+      "alt": "Every card selected, with the Align menu for aligning, arranging, distributing and matching sizes",
+      "steps": ["key:Escape", "close:", "cmd:file:open|{\"path\":\"Boards/Harbor app journey.canvas\"}", "wait:4000", "peval:canvas|document.querySelector('.canvas-root').focus(),true|file", "key:Escape", "key:1|shift", "wait:1500", "click:canvas|[data-node-id=\"1a2b3c4d5e600007\"]||file", "key:2|shift", "wait:1500", "key:a|meta", "wait:600", "click:canvas|button[aria-label=\"Align\"]||file", "wait:1000"]
+    }
+  ]
+}
