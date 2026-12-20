@@ -1,5 +1,7 @@
 # Canvas
 
+## An infinite board for your ideas
+
 Think on an infinite board: lay out text, notes, pictures, web pages and live views from bases as cards, then group and connect them in a JSON Canvas file.
 
 ![A user journey board with coloured groups, step cards, screen sketches, a note section and labelled connections](gallery/dark/board.png)
